@@ -13,11 +13,17 @@ export interface InteractiveTargetMeta {
     | 'cassette'
     | 'cd'
     | 'tv'
-    | 'calculator';
+    | 'calculator'
+    | 'penholder';
   projectId?: string;
 }
 
 export const INTERACTIVE_META: Record<string, InteractiveTargetMeta> = {
+  decor_pen_holder: {
+    id: 'decor_pen_holder',
+    label: '碰一下笔筒',
+    action: 'penholder',
+  },
   window_interactive: {
     id: 'window_interactive',
     label: '到窗前看看',

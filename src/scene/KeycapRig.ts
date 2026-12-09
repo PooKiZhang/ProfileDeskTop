@@ -94,55 +94,39 @@ const ROWS: KeySpec[][] = [
   ],
 ];
 
-/** 字符图集：8×8 格，每格一个键帽印字 */
-function buildLegendAtlas(): { texture: THREE.CanvasTexture; cellOf: (label: string) => number } {
-  const cell = 64;
-  const cols = 8;
-  const labels = Array.from(new Set(ROWS.flat().map((k) => k.label))).filter((l) => l.length > 0);
-  const canvas = document.createElement('canvas');
-  canvas.width = cell * cols;
-  canvas.height = cell * cols;
-  const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#e9e3d4';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
+/** 每个字符单独出一张小贴图，靠缓存复用同字的材质（比图集省心：UV 永远是 0~1） */
+const legendCache = new Map<string, THREE.MeshBasicMaterial>();
 
-  const index = new Map<string, number>();
-  labels.forEach((label, i) => {
-    index.set(label, i);
-    const cx = (i % cols) * cell;
-    const cy = Math.floor(i / cols) * cell;
-    ctx.fillStyle = '#3c352b';
-    const size = label.length > 1 ? 20 : 30;
-    ctx.font = `600 ${size}px "Helvetica Neue", Arial, sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, cx + cell / 2, cy + cell / 2 + 1);
-  });
+function legendMaterial(label: string): THREE.MeshBasicMaterial {
+  const cached = legendCache.get(label);
+  if (cached) return cached;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#e7dfcc';
+  ctx.fillRect(0, 0, 64, 64);
+  ctx.fillStyle = '#3a3227';
+  const size = label.length > 1 ? 19 : 32;
+  ctx.font = `700 ${size}px "Helvetica Neue", Arial, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, 32, 34);
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
-  return { texture, cellOf: (label: string) => index.get(label) ?? -1 };
-}
-
-/** 把盒子顶面的 UV 改到字符图集里对应的格子 */
-function paintTopFace(geo: THREE.BoxGeometry, cellIndex: number, cols = 8): void {
-  const uv = geo.attributes.uv as THREE.BufferAttribute;
-  // BoxGeometry 总共 6 面 × 4 顶点，顶面是第 3 个面（索引 8..11）
-  const u0 = (cellIndex % cols) / cols;
-  const v1 = 1 - Math.floor(cellIndex / cols) / cols;
-  const u1 = u0 + 1 / cols;
-  const v0 = v1 - 1 / cols;
-  const corners: Array<[number, number]> = [
-    [u0, v1],
-    [u1, v1],
-    [u0, v0],
-    [u1, v0],
-  ];
-  for (let i = 0; i < 4; i++) {
-    uv.setXY(8 + i, corners[i][0], corners[i][1]);
-  }
-  uv.needsUpdate = true;
+  const material = new THREE.MeshBasicMaterial({
+    map: texture,
+    // 贴片只比键帽高零点几毫米，靠深度偏移避开和键帽顶面的 z-fighting
+    polygonOffset: true,
+    polygonOffsetFactor: -6,
+    polygonOffsetUnits: -6,
+    depthWrite: false,
+  });
+  legendCache.set(label, material);
+  return material;
 }
 
 export class KeycapRig {
@@ -157,51 +141,73 @@ export class KeycapRig {
     const box = new THREE.Box3().setFromObject(board);
     if (box.isEmpty()) return;
 
-    const innerW = (box.max.x - box.min.x) * 0.9;
-    const innerD = (box.max.z - box.min.z) * 0.84;
-    const unit = innerW / 15;
-    const gap = unit * 0.07;
-    const keyH = Math.min(unit * 0.42, 0.011);
-    const topY = box.max.y + keyH / 2 - 0.0015;
+    // 原模型的键盘是一整块带贴图的网格，键帽画在贴图上、位置也和真布局对不上，
+    // 叠一层新键帽只会露出"第二层"。这里索性把整只键盘换成程序化的：外壳 + 键床 + 实体键帽。
+    board.visible = false;
 
-    const atlas = buildLegendAtlas();
-    const capMat = new THREE.MeshStandardMaterial({
-      map: atlas.texture,
-      color: 0xffffff,
-      roughness: 0.72,
-      metalness: 0.02,
-    });
+    const shadows = options.shadows ?? false;
+    const caseW = box.max.x - box.min.x;
+    const caseD = box.max.z - box.min.z;
+    const caseH = 0.024;
+    const center = box.getCenter(new THREE.Vector3());
 
-    const rowD = innerD / ROWS.length;
-    const startX = box.getCenter(new THREE.Vector3()).x - innerW / 2;
-    const startZ = box.min.z + (box.max.z - box.min.z) * 0.08;
+    const caseMat = new THREE.MeshStandardMaterial({ color: 0xd6ccb6, roughness: 0.8, metalness: 0.02 });
+    const shell = new THREE.Mesh(new RoundedBoxGeometry(caseW, caseH, caseD, 3, Math.min(caseW, caseD) * 0.055), caseMat);
+    shell.position.set(center.x, box.min.y + caseH / 2, center.z);
+    shell.castShadow = shadows;
+    shell.receiveShadow = shadows;
 
     this.group.name = 'keycap_rig';
-    this.group.position.set(0, 0, 0);
+    this.group.add(shell);
+
+    const innerW = caseW * 0.92;
+    const innerD = caseD * 0.8;
+    const unit = innerW / 15;
+    const gap = unit * 0.08;
+    const keyH = 0.0075;
+    const plateH = 0.003;
+    const plateY = box.min.y + caseH - plateH;
+    const plateCenterZ = center.z - caseD * 0.03;
+
+    const plate = new THREE.Mesh(
+      new THREE.BoxGeometry(innerW + gap * 2, plateH, innerD + gap * 2),
+      caseMat
+    );
+    plate.position.set(center.x, plateY + plateH / 2, plateCenterZ);
+    plate.receiveShadow = shadows;
+    this.group.add(plate);
+
+    const capMat = new THREE.MeshStandardMaterial({ color: 0xe7dfcc, roughness: 0.74, metalness: 0.02 });
+
+    const topY = plateY + plateH + keyH / 2;
+    const rowD = innerD / ROWS.length;
+    const startX = center.x - innerW / 2;
+    const startZ = plateCenterZ - innerD / 2;
 
     ROWS.forEach((row, rowIndex) => {
       let cursor = 0;
       for (const spec of row) {
         const w = spec.u * unit - gap;
         const d = rowD - gap;
-        const geo = new RoundedBoxGeometry(w, keyH, d, 2, Math.min(w, d) * 0.14);
-        const cellIndex = atlas.cellOf(spec.label);
-        if (cellIndex >= 0) paintTopFace(geo, cellIndex);
-        const mesh = new THREE.Mesh(geo, capMat);
-        mesh.position.set(
-          startX + (cursor + spec.u / 2) * unit,
-          topY,
-          startZ + (rowIndex + 0.5) * rowD
-        );
-        mesh.castShadow = options.shadows ?? false;
-        mesh.receiveShadow = options.shadows ?? false;
+        // 键帽直接用盒子：BoxGeometry 每个面的 UV 都是 0~1，印字面天然对齐，不会再串位
+        const geo = new THREE.BoxGeometry(w, keyH, d);
+        const px = startX + (cursor + spec.u / 2) * unit;
+        const pz = startZ + (rowIndex + 0.5) * rowD;
+        const mats: THREE.Material[] = spec.label
+          ? [capMat, capMat, legendMaterial(spec.label), capMat, capMat, capMat]
+          : [capMat, capMat, capMat, capMat, capMat, capMat];
+        const mesh = new THREE.Mesh(geo, mats);
+        mesh.position.set(px, topY, pz);
+        mesh.castShadow = shadows;
+        mesh.receiveShadow = shadows;
         this.group.add(mesh);
+
         this.keys.set(spec.code, { mesh, baseY: topY, press: 0, target: 0 });
         cursor += spec.u;
       }
     });
 
-    // 键帽挂在模型根下，跟着桌子的变换走
+    // 键盘挂在原键盘的父节点下，跟着桌子的变换走
     (board.parent ?? root).add(this.group);
 
     const onDown = (e: KeyboardEvent) => this.setPressed(e.code, true);

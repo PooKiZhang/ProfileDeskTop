@@ -14,7 +14,7 @@ import { WindowView } from './WindowView';
 import { LightingController } from './LightingController';
 import { FloppyDeckController, type FloppyPhase } from './FloppyDeckController';
 import { CrtDisplayRenderer } from './CrtDisplayRenderer';
-import { addDeskBooks } from './DeskDecor';
+import { addDeskBooks, addPenHolder, type PenHolder } from './DeskDecor';
 import { KeycapRig } from './KeycapRig';
 
 export interface DeskCallbacks {
@@ -38,6 +38,7 @@ export class DeskExperience {
   private readonly bloomPass: UnrealBloomPass | null;
   private readonly quality: QualitySettings;
   private booksDecor: THREE.Group | null = null;
+  private penHolder: PenHolder | null = null;
   private keycapRig: KeycapRig | null = null;
   private readonly scene: THREE.Scene;
   private readonly cameraRig: CameraRig;
@@ -199,6 +200,8 @@ export class DeskExperience {
         this.interactiveObjects = this.interactiveObjects.filter((obj) => obj.visible !== false);
         this.interactiveObjects.push(...diskMeshes);
         this.booksDecor = addDeskBooks(this.scene, root, { shadows: this.quality.shadows });
+        this.penHolder = addPenHolder(this.scene, root, { shadows: this.quality.shadows });
+        if (this.penHolder) this.interactiveObjects.push(this.penHolder.hit);
         this.keycapRig = new KeycapRig(root, { shadows: this.quality.shadows });
         this.setupRetroScreens(root);
 
@@ -649,6 +652,8 @@ export class DeskExperience {
     } else if (meta.action === 'computer') {
       this.clearHover(e.clientX, e.clientY);
       this.goToMonitor();
+    } else if (meta.action === 'penholder') {
+      this.penHolder?.shake();
     } else if (meta.action === 'tape' && meta.projectId) {
       this.clearHover(e.clientX, e.clientY);
       this.selectProjectTape(meta.projectId);
@@ -665,6 +670,7 @@ export class DeskExperience {
     this.lighting.update(elapsed);
     this.tapeDeck.update(dt);
     this.keycapRig?.update(dt);
+    this.penHolder?.update(dt);
     this.crtDisplay.update(dt, elapsed);
 
     this.composer.render();
@@ -679,6 +685,9 @@ export class DeskExperience {
     window.removeEventListener('pointerup', this.handlePointerUp);
     this.canvas.removeEventListener('wheel', this.handleWheel);
     this.keycapRig?.dispose();
+    this.penHolder?.dispose();
+    this.penHolder?.group.removeFromParent();
+    this.penHolder = null;
     if (this.booksDecor) {
       this.booksDecor.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
