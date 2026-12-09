@@ -175,8 +175,15 @@ export class FloppyDeckController {
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
 
-    const plastic = new THREE.MeshStandardMaterial({ color: 0x242427, roughness: 0.62, metalness: 0.06 });
-    const top = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.58, metalness: 0.08 });
+    const plastic = new THREE.MeshStandardMaterial({ color: 0x2b2e36, roughness: 0.62, metalness: 0.06 });
+    // 台灯只照亮桌面中部，右前角偏暗——给标签一点自发光，保证在暗处也能读清项目名
+    const top = new THREE.MeshStandardMaterial({
+      map: tex,
+      emissiveMap: tex,
+      emissive: new THREE.Color(0x555049),
+      roughness: 0.58,
+      metalness: 0.08,
+    });
     const bottom = new THREE.MeshStandardMaterial({ color: 0x1c1c1f, roughness: 0.7 });
 
     // BoxGeometry 面序：+x, -x, +y, -y, +z, -z
