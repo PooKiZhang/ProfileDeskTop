@@ -138,7 +138,7 @@
   position: relative;
   margin: 0 0.16em 0.5em;
   padding: 0.34em 0.5em 0.3em;
-  min-height: 2.5em;
+  min-height: 2.7em;
   border-radius: 0.34em;
   background: linear-gradient(180deg, #a3af9b 0%, #9aa693 52%, #8d9985 100%);
   box-shadow:
@@ -176,7 +176,7 @@
 
 .calc-lcd-value {
   margin-left: auto;
-  font-size: 1.14em;
+  font-size: 1.46em;
   font-weight: 700;
   letter-spacing: 0.01em;
   font-variant-numeric: tabular-nums;
@@ -184,11 +184,11 @@
 }
 
 .calc-lcd-value.is-long {
-  font-size: 0.92em;
+  font-size: 1.12em;
 }
 
 .calc-lcd-value.is-very-long {
-  font-size: 0.72em;
+  font-size: 0.86em;
 }
 
 .calc-brand {
