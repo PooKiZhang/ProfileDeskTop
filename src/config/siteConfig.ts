@@ -19,6 +19,11 @@ export interface InteractiveTargetMeta {
 }
 
 export const INTERACTIVE_META: Record<string, InteractiveTargetMeta> = {
+  mac_body: {
+    id: 'mac_body',
+    label: '靠近看看这台老 Mac',
+    action: 'computer',
+  },
   decor_pen_holder: {
     id: 'decor_pen_holder',
     label: '碰一下笔筒',

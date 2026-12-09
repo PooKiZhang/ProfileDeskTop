@@ -105,14 +105,25 @@ function legendMaterial(label: string): THREE.MeshBasicMaterial {
   canvas.width = 64;
   canvas.height = 64;
   const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#e7dfcc';
+  ctx.fillStyle = '#e4dbc6';
   ctx.fillRect(0, 0, 64, 64);
-  ctx.fillStyle = '#3a3227';
-  const size = label.length > 1 ? 19 : 32;
-  ctx.font = `700 ${size}px "Helvetica Neue", Arial, sans-serif`;
+  // 四周压一圈很浅的暗边，假装键帽顶面是微凹的，远看就不会是一块纯色平板
+  const edge = ctx.createLinearGradient(0, 0, 0, 64);
+  edge.addColorStop(0, 'rgba(90,78,60,0.18)');
+  edge.addColorStop(0.28, 'rgba(90,78,60,0)');
+  edge.addColorStop(0.78, 'rgba(90,78,60,0)');
+  edge.addColorStop(1, 'rgba(90,78,60,0.22)');
+  ctx.fillStyle = edge;
+  ctx.fillRect(0, 0, 64, 64);
+  ctx.strokeStyle = 'rgba(120,106,84,0.35)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(1, 1, 62, 62);
+  ctx.fillStyle = '#4a4034';
+  const size = label.length > 1 ? 18 : 30;
+  ctx.font = `600 ${size}px "Helvetica Neue", Arial, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(label, 32, 34);
+  ctx.fillText(label, 32, 32);
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -145,13 +156,27 @@ export class KeycapRig {
     // 叠一层新键帽只会露出"第二层"。这里索性把整只键盘换成程序化的：外壳 + 键床 + 实体键帽。
     board.visible = false;
 
+    // 模型里键盘不只是 keyboard_base：每一颗键帽都是独立网格（Cube010…），只藏底板会露出"第二层"。
+    // 这里把落在键盘包围盒里的所有网格一起隐藏，再由本类整只重建。
+    const cull = box.clone().expandByScalar(0.004);
+    const hidden: THREE.Object3D[] = [];
+    root.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh) || !obj.visible) return;
+      const box3 = new THREE.Box3().setFromObject(obj);
+      if (box3.isEmpty()) return;
+      if (cull.containsBox(box3)) {
+        obj.visible = false;
+        hidden.push(obj);
+      }
+    });
+
     const shadows = options.shadows ?? false;
     const caseW = box.max.x - box.min.x;
     const caseD = box.max.z - box.min.z;
     const caseH = 0.024;
     const center = box.getCenter(new THREE.Vector3());
 
-    const caseMat = new THREE.MeshStandardMaterial({ color: 0xd6ccb6, roughness: 0.8, metalness: 0.02 });
+    const caseMat = new THREE.MeshStandardMaterial({ color: 0xd9c9ac, roughness: 0.8, metalness: 0.02 });
     const shell = new THREE.Mesh(new RoundedBoxGeometry(caseW, caseH, caseD, 3, Math.min(caseW, caseD) * 0.055), caseMat);
     shell.position.set(center.x, box.min.y + caseH / 2, center.z);
     shell.castShadow = shadows;
@@ -177,7 +202,7 @@ export class KeycapRig {
     plate.receiveShadow = shadows;
     this.group.add(plate);
 
-    const capMat = new THREE.MeshStandardMaterial({ color: 0xe7dfcc, roughness: 0.74, metalness: 0.02 });
+    const capMat = new THREE.MeshStandardMaterial({ color: 0xe4dbc6, roughness: 0.74, metalness: 0.02 });
 
     const topY = plateY + plateH + keyH / 2;
     const rowD = innerD / ROWS.length;

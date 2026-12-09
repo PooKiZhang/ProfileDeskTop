@@ -15,6 +15,7 @@ import { LightingController } from './LightingController';
 import { FloppyDeckController, type FloppyPhase } from './FloppyDeckController';
 import { CrtDisplayRenderer } from './CrtDisplayRenderer';
 import { addDeskBooks, addPenHolder, type PenHolder } from './DeskDecor';
+import { buildMacClassic, type MacClassicParts } from './MacClassicModel';
 import { KeycapRig } from './KeycapRig';
 
 export interface DeskCallbacks {
@@ -39,6 +40,7 @@ export class DeskExperience {
   private readonly quality: QualitySettings;
   private booksDecor: THREE.Group | null = null;
   private penHolder: PenHolder | null = null;
+  private macClassic: MacClassicParts | null = null;
   private keycapRig: KeycapRig | null = null;
   private readonly scene: THREE.Scene;
   private readonly cameraRig: CameraRig;
@@ -193,12 +195,52 @@ export class DeskExperience {
         });
 
         this.scene.add(root);
+
+        // 用程序化麦金塔替换原模型里的显示器 + 机箱：先量出旧机箱的位置和尺寸，再把它藏起来
+        const oldCase = root.getObjectByName('pc_case');
+        const deskTop = root.getObjectByName('desk_top');
+        if (oldCase && deskTop) {
+          oldCase.updateWorldMatrix(true, true);
+          const caseBox = new THREE.Box3().setFromObject(oldCase);
+          const deskBox = new THREE.Box3().setFromObject(deskTop);
+
+          // 旧网格先改名再隐藏，否则后面按名字找 crt_screen / 驱动口会拿到不可见的老物件
+          [
+            'pc_case',
+            'pc_slot_frame',
+            'pc_tape_slot',
+            'crt_screen',
+            'crt_power_btn',
+            'crt_power_led',
+            'crt_monitor_1',
+            'crt_monitor_2',
+            'crt_monitor_3',
+            'crt_base_stand',
+            'crt_neck',
+          ].forEach((name) => {
+            const node = root.getObjectByName(name);
+            if (!node) return;
+            node.name = `${name}_old`;
+            node.visible = false;
+          });
+
+          this.macClassic = buildMacClassic(root, {
+            x: (caseBox.min.x + caseBox.max.x) / 2,
+            deskY: deskBox.max.y,
+            frontZ: caseBox.max.z - 0.02,
+            shadows: this.quality.shadows,
+          });
+        }
+
         this.cameraRig.syncSceneAnchors(root);
         this.lighting.bindSceneObjects(root);
         const diskMeshes = this.tapeDeck.bindSceneObjects(root);
         // 原磁带网格已被软盘取代并隐藏，从可点击列表里剔除，换成新的软盘
         this.interactiveObjects = this.interactiveObjects.filter((obj) => obj.visible !== false);
         this.interactiveObjects.push(...diskMeshes);
+        if (this.macClassic) {
+          this.interactiveObjects.push(this.macClassic.body, this.macClassic.powerButton);
+        }
         this.booksDecor = addDeskBooks(this.scene, root, { shadows: this.quality.shadows });
         this.penHolder = addPenHolder(this.scene, root, { shadows: this.quality.shadows });
         if (this.penHolder) this.interactiveObjects.push(this.penHolder.hit);
@@ -698,6 +740,8 @@ export class DeskExperience {
       this.booksDecor.removeFromParent();
       this.booksDecor = null;
     }
+    this.macClassic?.dispose();
+    this.macClassic = null;
     this.renderer.dispose();
   }
 }
