@@ -308,7 +308,7 @@ export class CrtDisplayRenderer {
 
     ctx.fillStyle = '#8ec5a8';
     ctx.font = '500 22px "PingFang SC", sans-serif';
-    ctx.fillText('空仓待机 · 选择一盘作品带插入电脑', 32, 120);
+    ctx.fillText('空仓待机 · 挑一张软盘插进电脑', 32, 120);
 
     // 复古波形动画
     ctx.strokeStyle = '#f2c66d';
@@ -357,7 +357,7 @@ export class CrtDisplayRenderer {
     ctx.fillStyle = 'rgba(217, 236, 212, 0.6)';
     ctx.font = '18px ui-monospace, Menlo, monospace';
     ctx.textAlign = 'left';
-    ctx.fillText('CLICK A PROJECT ABOVE OR INSERT A TAPE ON THE DESK', 64, 710);
+    ctx.fillText('CLICK A PROJECT ABOVE OR INSERT A DISK IN THE DRIVE', 64, 710);
   }
 
   private renderReading(time: number, project: ProjectItem): void {
@@ -408,7 +408,7 @@ export class CrtDisplayRenderer {
 
       ctx.fillStyle = '#a4cab6';
       ctx.font = '22px "PingFang SC", sans-serif';
-      ctx.fillText('示例占位作品带 · 可在 config/projects.ts 中替换正式作品', w / 2, viewTop + viewH * 0.54);
+      ctx.fillText('示例占位软盘 · 可在 config/projects.ts 中替换正式作品', w / 2, viewTop + viewH * 0.54);
     } else {
       const idx = this.getCurrentPageIndex(project);
       const page = project.pages[idx];
@@ -523,7 +523,7 @@ export class CrtDisplayRenderer {
     const centerText =
       total > 0
         ? `第 ${idx + 1} / ${total} 页  ·  滚轮上下浏览长图  ·  点击画面放大`
-        : '示例带';
+        : '示例盘';
     ctx.fillText(centerText, w / 2, footerY + this.footerH / 2);
   }
 

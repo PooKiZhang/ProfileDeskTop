@@ -12,9 +12,10 @@ import { type ProjectItem } from '../config/projects';
 import { CameraRig, type CameraMode } from './CameraRig';
 import { WindowView } from './WindowView';
 import { LightingController } from './LightingController';
-import { TapeDeckController, type TapeDeckPhase } from './TapeDeckController';
+import { FloppyDeckController, type FloppyPhase } from './FloppyDeckController';
 import { CrtDisplayRenderer } from './CrtDisplayRenderer';
 import { addDeskBooks } from './DeskDecor';
+import { KeycapRig } from './KeycapRig';
 
 export interface DeskCallbacks {
   onLoadProgress?: (ratio: number, message: string) => void;
@@ -23,7 +24,7 @@ export interface DeskCallbacks {
   onModeChange?: (mode: CameraMode) => void;
   onLampToggle?: (isOn: boolean) => void;
   onPowerChange?: (isOn: boolean) => void;
-  onTapePhaseChange?: (phase: TapeDeckPhase, project: ProjectItem | null) => void;
+  onTapePhaseChange?: (phase: FloppyPhase, project: ProjectItem | null) => void;
   onProjectLoaded?: (project: ProjectItem) => void;
   onProjectEjected?: () => void;
   onExpandProject?: (project: ProjectItem) => void;
@@ -37,11 +38,12 @@ export class DeskExperience {
   private readonly bloomPass: UnrealBloomPass | null;
   private readonly quality: QualitySettings;
   private booksDecor: THREE.Group | null = null;
+  private keycapRig: KeycapRig | null = null;
   private readonly scene: THREE.Scene;
   private readonly cameraRig: CameraRig;
   private readonly windowView: WindowView;
   private readonly lighting: LightingController;
-  private readonly tapeDeck: TapeDeckController;
+  private readonly tapeDeck: FloppyDeckController;
   private readonly crtDisplay: CrtDisplayRenderer;
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
@@ -124,7 +126,7 @@ export class DeskExperience {
       onZoomImage: (src, caption) => this.callbacks.onZoomImage?.(src, caption),
     });
 
-    this.tapeDeck = new TapeDeckController({
+    this.tapeDeck = new FloppyDeckController({
       onPhaseChange: (phase, project) => {
         this.crtDisplay.setState(phase, project);
         this.callbacks.onTapePhaseChange?.(phase, project);
@@ -192,8 +194,12 @@ export class DeskExperience {
         this.scene.add(root);
         this.cameraRig.syncSceneAnchors(root);
         this.lighting.bindSceneObjects(root);
-        this.tapeDeck.bindSceneObjects(root);
+        const diskMeshes = this.tapeDeck.bindSceneObjects(root);
+        // 原磁带网格已被软盘取代并隐藏，从可点击列表里剔除，换成新的软盘
+        this.interactiveObjects = this.interactiveObjects.filter((obj) => obj.visible !== false);
+        this.interactiveObjects.push(...diskMeshes);
         this.booksDecor = addDeskBooks(this.scene, root, { shadows: this.quality.shadows });
+        this.keycapRig = new KeycapRig(root, { shadows: this.quality.shadows });
         this.setupRetroScreens(root);
 
         this.crtPowerBtnMesh = root.getObjectByName('crt_power_btn') ?? null;
@@ -658,6 +664,7 @@ export class DeskExperience {
     this.windowView.update(elapsed);
     this.lighting.update(elapsed);
     this.tapeDeck.update(dt);
+    this.keycapRig?.update(dt);
     this.crtDisplay.update(dt, elapsed);
 
     this.composer.render();
@@ -671,6 +678,7 @@ export class DeskExperience {
     this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
     window.removeEventListener('pointerup', this.handlePointerUp);
     this.canvas.removeEventListener('wheel', this.handleWheel);
+    this.keycapRig?.dispose();
     if (this.booksDecor) {
       this.booksDecor.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {

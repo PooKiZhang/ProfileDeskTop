@@ -94,7 +94,7 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-// 手机上作品带不在画面里，把首屏提示换成触摸场景下真正可用的引导
+// 手机上软盘不在画面里，把首屏提示换成触摸场景下真正可用的引导
 if (window.innerWidth < 900) {
   const hintText = onboardingHint.querySelector('span');
   if (hintText) hintText.textContent = '轻点画面里的物件：电脑看作品、台灯开关、窗户看夜景';
