@@ -54,8 +54,18 @@ export class CrtDisplayRenderer {
   private dirty = true;
 
   // 布局常量
-  private readonly headerH = 68;
-  private readonly footerH = 66;
+  // —— 桌面版式（1024×768 画布内）——
+  /** 窗口外框 */
+  private readonly win = { x: 44, y: 38, w: 936, h: 620 };
+  /** 标题栏高度 */
+  private readonly titleH = 34;
+  /** 顶部菜单栏高度 */
+  private readonly menuH = 30;
+
+  /** 窗口内容区（标题栏之下） */
+  private get body(): { x: number; y: number; w: number; h: number } {
+    return { x: this.win.x, y: this.win.y + this.titleH, w: this.win.w, h: this.win.h - this.titleH };
+  }
 
   constructor(actions: CrtDisplayActions) {
     this.actions = actions;
@@ -185,8 +195,8 @@ export class CrtDisplayRenderer {
       this.phase === 'loaded' &&
       this.project &&
       this.project.pages.length > 0 &&
-      py > this.headerH &&
-      py < this.height - this.footerH
+      py > this.body.y &&
+      py < this.body.y + this.body.h
     ) {
       return { interactive: true, cursor: 'zoom-in' };
     }
@@ -211,8 +221,8 @@ export class CrtDisplayRenderer {
       this.phase === 'loaded' &&
       this.project &&
       this.project.pages.length > 0 &&
-      py > this.headerH &&
-      py < this.height - this.footerH
+      py > this.body.y &&
+      py < this.body.y + this.body.h
     ) {
       const page = this.project.pages[this.getCurrentPageIndex(this.project)];
       if (page) {
@@ -235,6 +245,12 @@ export class CrtDisplayRenderer {
       this.actions.onExpandProject(this.project);
     } else if (btn.id.startsWith('pick_') && btn.payload) {
       this.actions.onSelectTape(btn.payload);
+    } else if (btn.id === 'win_close' || btn.id === 'dock_finder' || btn.id === 'dock_trash') {
+      this.actions.onEjectTape();
+    } else if (btn.id === 'dock_projects') {
+      if (this.project) this.actions.onEjectTape();
+    } else if (btn.id === 'dock_resume' || btn.id === 'dock_mail') {
+      this.hoveredButtonId = btn.id;
     }
   }
 
@@ -267,264 +283,528 @@ export class CrtDisplayRenderer {
     this.buttons = [];
 
     if (!this.powerOn) {
-      ctx.fillStyle = '#090c0b';
+      ctx.fillStyle = '#05080a';
       ctx.fillRect(0, 0, w, h);
       this.drawCrtGlassEffects();
       this.texture.needsUpdate = true;
       return;
     }
 
-    // 复古系统深墨绿底色
-    const bg = ctx.createLinearGradient(0, 0, 0, h);
-    bg.addColorStop(0, '#13221f');
-    bg.addColorStop(1, '#0c1614');
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, w, h);
+    this.drawWallpaper(time);
 
     if (this.phase === 'reading' && this.project) {
-      this.renderReading(time, this.project);
+      this.drawReadingWindow(time, this.project);
     } else if (this.phase === 'loaded' && this.project) {
-      this.renderProject(this.project);
+      this.drawProjectWindow(this.project);
     } else {
-      this.renderIdle(time);
+      this.drawIdleDesktop(time);
     }
 
+    this.drawDock();
+    this.drawMenuBar();
     this.drawCrtGlassEffects();
     this.texture.needsUpdate = true;
   }
 
-  private renderIdle(time: number): void {
+  /** 桌面壁纸：深色渐变 + 两团柔光，模拟一张 macOS 风格的暗色壁纸 */
+  private drawWallpaper(time: number): void {
+    const ctx = this.ctx;
+    const w = this.width;
+    const h = this.height;
+
+    const bg = ctx.createLinearGradient(0, 0, w * 0.4, h);
+    bg.addColorStop(0, '#12211f');
+    bg.addColorStop(0.55, '#0d1a1c');
+    bg.addColorStop(1, '#0a1216');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    const glow = (cx: number, cy: number, r: number, color: string) => {
+      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+      g.addColorStop(0, color);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+    };
+    const drift = Math.sin(time * 0.12) * 14;
+    glow(300 + drift, 250, 420, 'rgba(54,120,104,0.36)');
+    glow(820 - drift, 560, 380, 'rgba(196,148,72,0.20)');
+  }
+
+  /** 顶部菜单栏：苹果标 + 应用名 + 菜单 + 右侧时间 */
+  private drawMenuBar(): void {
     const ctx = this.ctx;
     const w = this.width;
 
-    // 顶部栏
-    ctx.fillStyle = '#0d1816';
-    ctx.fillRect(0, 0, w, this.headerH);
-    ctx.fillStyle = '#d9ecd4';
-    ctx.font = '600 26px ui-monospace, Menlo, monospace';
+    ctx.fillStyle = 'rgba(9,15,14,0.94)';
+    ctx.fillRect(0, 0, w, this.menuH);
+    ctx.fillStyle = 'rgba(160,200,180,0.16)';
+    ctx.fillRect(0, this.menuH - 1, w, 1);
+
+    this.drawAppleGlyph(21, this.menuH / 2 + 1, 0.9);
+
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
-    ctx.fillText('CH-03  DESK OS v0.3', 32, this.headerH / 2);
+    ctx.fillStyle = '#f0f7ef';
+    ctx.font = '700 16px "PingFang SC", "Helvetica Neue", sans-serif';
+    ctx.fillText('Finder', 40, this.menuH / 2 + 1);
 
-    ctx.fillStyle = '#8ec5a8';
-    ctx.font = '500 22px "PingFang SC", sans-serif';
-    ctx.fillText('空仓待机 · 挑一张软盘插进电脑', 32, 120);
-
-    // 复古波形动画
-    ctx.strokeStyle = '#f2c66d';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    for (let x = 32; x <= w - 32; x += 8) {
-      const y = 210 + Math.sin(x * 0.015 + time * 2.4) * 28 + Math.cos(x * 0.008 - time) * 12;
-      if (x === 32) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
+    ctx.font = '500 15px "PingFang SC", "Helvetica Neue", sans-serif';
+    ctx.fillStyle = 'rgba(240,247,239,0.74)';
+    let mx = 104;
+    for (const item of ['文件', '编辑', '显示', '前往', '窗口', '帮助']) {
+      ctx.fillText(item, mx, this.menuH / 2 + 1);
+      mx += 38;
     }
-    ctx.stroke();
 
-    // 屏幕内快捷选带按钮（空仓点显示器凑近时也能直接在屏内点选）
-    let cardY = 290;
+    const now = new Date();
+    const week = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][now.getDay()];
+    const clock = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    ctx.textAlign = 'right';
+    ctx.font = '500 15px "PingFang SC", "Helvetica Neue", sans-serif';
+    ctx.fillStyle = 'rgba(240,247,239,0.86)';
+    ctx.fillText(clock, w - 18, this.menuH / 2 + 1);
+    ctx.fillStyle = 'rgba(240,247,239,0.6)';
+    ctx.font = '500 14px "PingFang SC", sans-serif';
+    ctx.fillText(`${now.getMonth() + 1}月${now.getDate()}日 ${week}`, w - 66, this.menuH / 2 + 1);
+
+    // 电量 + Wi-Fi 两个小图标
+    ctx.strokeStyle = 'rgba(240,247,239,0.7)';
+    ctx.lineWidth = 1.6;
+    this.strokeRoundRect(w - 236, this.menuH / 2 - 5, 22, 11, 3, 'rgba(240,247,239,0.7)', 1.6);
+    ctx.fillStyle = 'rgba(240,247,239,0.7)';
+    ctx.fillRect(w - 234, this.menuH / 2 - 3, 15, 7);
+    ctx.fillRect(w - 212, this.menuH / 2 - 2, 2, 5);
+
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath();
+      ctx.arc(w - 262, this.menuH / 2 + 5, 3 + i * 3.4, Math.PI * 1.18, Math.PI * 1.82);
+      ctx.stroke();
+    }
+  }
+
+  /** 一个小小的苹果剪影，够小就够像 */
+  private drawAppleGlyph(cx: number, cy: number, scale: number): void {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(scale, scale);
+    ctx.fillStyle = '#eef6ee';
+    ctx.beginPath();
+    ctx.moveTo(0, -3);
+    ctx.bezierCurveTo(-6, -7, -9, -1, -8, 4);
+    ctx.bezierCurveTo(-7, 9, -3, 12, 0, 11);
+    ctx.bezierCurveTo(3, 12, 7, 9, 8, 4);
+    ctx.bezierCurveTo(9, -1, 6, -7, 0, -3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(2.4, -6.4, 3.2, 1.7, -0.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  /** 底部 Dock：一排圆角图标，悬停会轻微上浮 */
+  private drawDock(): void {
+    const ctx = this.ctx;
+    const w = this.width;
+    const icons: Array<{ id: string; glyph: 'finder' | 'folder' | 'doc' | 'mail' | 'trash'; label: string }> = [
+      { id: 'dock_finder', glyph: 'finder', label: 'Finder' },
+      { id: 'dock_projects', glyph: 'folder', label: '项目' },
+      { id: 'dock_resume', glyph: 'doc', label: '简历' },
+      { id: 'dock_mail', glyph: 'mail', label: '邮件' },
+      { id: 'dock_trash', glyph: 'trash', label: '退盘' },
+    ];
+    const size = 52;
+    const gap = 16;
+    const pad = 16;
+    const totalW = icons.length * size + (icons.length - 1) * gap + pad * 2;
+    const x0 = (w - totalW) / 2;
+    const y0 = this.height - 82;
+
+    this.fillRoundRect(x0, y0, totalW, 74, 20, 'rgba(18,28,26,0.72)');
+    this.strokeRoundRect(x0, y0, totalW, 74, 20, 'rgba(160,200,180,0.22)', 1.5);
+
+    icons.forEach((icon, i) => {
+      const bx = x0 + pad + i * (size + gap);
+      const by = y0 + 11;
+      const hover = this.hoveredButtonId === icon.id;
+      const lift = hover ? 4 : 0;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(bx, by - lift, size, size, 13);
+      ctx.clip();
+      this.drawDockGlyph(icon.glyph, bx, by - lift, size);
+      ctx.restore();
+
+      this.strokeRoundRect(bx, by - lift, size, size, 13, hover ? 'rgba(240,247,239,0.4)' : 'rgba(0,0,0,0.28)', 1.4);
+
+      if (this.phase === 'loaded' && icon.id === 'dock_projects') {
+        ctx.fillStyle = 'rgba(240,247,239,0.75)';
+        ctx.beginPath();
+        ctx.arc(bx + size / 2, y0 + 68, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      this.buttons.push({ id: icon.id, x: bx, y: by - lift, w: size, h: size, label: icon.label });
+    });
+  }
+
+  private drawDockGlyph(glyph: 'finder' | 'folder' | 'doc' | 'mail' | 'trash', x: number, y: number, size: number): void {
+    const ctx = this.ctx;
+    const s = size;
+
+    if (glyph === 'finder') {
+      const g = ctx.createLinearGradient(x, y, x, y + s);
+      g.addColorStop(0, '#dfe9f5');
+      g.addColorStop(1, '#a9bed6');
+      ctx.fillStyle = g;
+      ctx.fillRect(x, y, s, s);
+      ctx.fillStyle = '#2b3b52';
+      ctx.fillRect(x + 15, y + 17, 3.2, 9);
+      ctx.fillRect(x + s - 18, y + 17, 3.2, 9);
+      ctx.strokeStyle = '#2b3b52';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(x + s / 2, y + s / 2 + 2, 10, 0.18 * Math.PI, 0.82 * Math.PI);
+      ctx.stroke();
+      return;
+    }
+
+    if (glyph === 'folder') {
+      const g = ctx.createLinearGradient(x, y, x, y + s);
+      g.addColorStop(0, '#6fb4e8');
+      g.addColorStop(1, '#3d7fbf');
+      ctx.fillStyle = g;
+      ctx.fillRect(x, y, s, s);
+      ctx.fillStyle = '#79c3f6';
+      ctx.beginPath();
+      ctx.moveTo(x + 12, y + 16);
+      ctx.lineTo(x + 22, y + 16);
+      ctx.lineTo(x + 25, y + 21);
+      ctx.lineTo(x + 40, y + 21);
+      ctx.lineTo(x + 40, y + 34);
+      ctx.lineTo(x + 12, y + 34);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#cfe8fb';
+      ctx.fillRect(x + 12, y + 34, 28, 6);
+      return;
+    }
+
+    if (glyph === 'doc') {
+      ctx.fillStyle = '#e9edf1';
+      ctx.fillRect(x, y, s, s);
+      ctx.fillStyle = '#c9d2da';
+      ctx.fillRect(x + 16, y + 9, 20, 34);
+      ctx.fillStyle = '#8b98a4';
+      for (let i = 0; i < 5; i++) ctx.fillRect(x + 19, y + 15 + i * 5, 14, 1.8);
+      return;
+    }
+
+    if (glyph === 'mail') {
+      const g = ctx.createLinearGradient(x, y, x, y + s);
+      g.addColorStop(0, '#79c6e8');
+      g.addColorStop(1, '#3d84b8');
+      ctx.fillStyle = g;
+      ctx.fillRect(x, y, s, s);
+      ctx.fillStyle = '#f2f7fa';
+      ctx.fillRect(x + 11, y + 18, 30, 18);
+      ctx.strokeStyle = '#3d84b8';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x + 11, y + 19);
+      ctx.lineTo(x + 26, y + 29);
+      ctx.lineTo(x + 41, y + 19);
+      ctx.stroke();
+      return;
+    }
+
+    // trash
+    const g = ctx.createLinearGradient(x, y, x, y + s);
+    g.addColorStop(0, '#9aa8b4');
+    g.addColorStop(1, '#6c7a86');
+    ctx.fillStyle = g;
+    ctx.fillRect(x, y, s, s);
+    ctx.fillStyle = '#e6ecf1';
+    ctx.beginPath();
+    ctx.moveTo(x + 15, y + 18);
+    ctx.lineTo(x + 37, y + 18);
+    ctx.lineTo(x + 34, y + 40);
+    ctx.lineTo(x + 18, y + 40);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#b9c6d0';
+    ctx.fillRect(x + 12, y + 14, 28, 4);
+  }
+
+  /** 空仓时的桌面：右侧两个桌面图标 + 中间一个 Finder 窗口列出三张软盘 */
+  private drawIdleDesktop(time: number): void {
+    const ctx = this.ctx;
+
+    // 窗口高度按内容收口，露出一圈壁纸，才像"桌面上开着一个窗口"
+    const win = { x: this.win.x, y: 56, w: this.win.w, h: 96 + PROJECTS.length * 96 };
+    this.drawWindowFrame('项目 — Finder', time, 'win_close', win);
+
+    const bodyX = win.x + 8;
+    const bodyY = win.y + this.titleH + 8;
+    const bodyW = win.w - 16;
+
+    ctx.fillStyle = 'rgba(238,246,239,0.62)';
+    ctx.font = '500 15px "PingFang SC", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('桌面 › 项目', bodyX + 6, bodyY + 8);
+
+    let cardY = bodyY + 30;
     for (const p of PROJECTS) {
       const rect: CrtButtonRect = {
         id: `pick_${p.id}`,
-        x: 64,
+        x: bodyX + 4,
         y: cardY,
-        w: w - 128,
-        h: 98,
+        w: bodyW - 8,
+        h: 84,
         label: p.title,
         payload: p.id,
       };
       this.buttons.push(rect);
-      const isHover = this.hoveredButtonId === rect.id;
+      const hover = this.hoveredButtonId === rect.id;
 
-      this.fillRoundRect(rect.x, rect.y, rect.w, rect.h, 12, isHover ? '#213a34' : '#162824');
-      this.strokeRoundRect(rect.x, rect.y, rect.w, rect.h, 12, isHover ? '#a8dcc0' : 'rgba(154,198,173,0.32)', 2);
+      this.fillRoundRect(rect.x, rect.y, rect.w, rect.h, 10, hover ? 'rgba(76,132,116,0.5)' : 'rgba(255,255,255,0.05)');
+      this.strokeRoundRect(rect.x, rect.y, rect.w, rect.h, 10, hover ? 'rgba(180,225,205,0.55)' : 'rgba(180,225,205,0.14)', 1.5);
+
+      // 软盘缩略图
+      const iconX = rect.x + 16;
+      const iconY = rect.y + 16;
+      this.fillRoundRect(iconX, iconY, 52, 52, 8, '#23282f');
+      this.fillRoundRect(iconX + 8, iconY + 6, 36, 22, 3, '#e8e3d5');
+      this.fillRoundRect(iconX + 14, iconY + 34, 24, 10, 2, p.accentColor);
+
+      ctx.fillStyle = '#f1f8f0';
+      ctx.font = '600 21px "PingFang SC", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(p.title, iconX + 68, rect.y + 34);
+
+      ctx.fillStyle = 'rgba(206,230,214,0.66)';
+      ctx.font = '500 16px "PingFang SC", sans-serif';
+      ctx.fillText(
+        `${p.period} · ${p.role}${p.pages.length ? ` · 共 ${p.pages.length} 页` : ''}`,
+        iconX + 68,
+        rect.y + 60
+      );
 
       ctx.fillStyle = p.accentColor;
-      this.fillRoundRect(rect.x + 18, rect.y + 20, 10, rect.h - 40, 5, p.accentColor);
+      ctx.beginPath();
+      ctx.arc(rect.x + rect.w - 26, rect.y + rect.h / 2, 5, 0, Math.PI * 2);
+      ctx.fill();
 
-      ctx.fillStyle = '#edf7ee';
-      ctx.font = '600 25px "PingFang SC", sans-serif';
-      ctx.textAlign = 'left';
-      ctx.fillText(p.title, rect.x + 44, rect.y + 38);
-
-      ctx.fillStyle = '#9ec4b0';
-      ctx.font = '20px "PingFang SC", sans-serif';
-      ctx.fillText(`${p.period} · ${p.role}${p.pages.length ? ` · 共 ${p.pages.length} 页` : ''}`, rect.x + 44, rect.y + 70);
-
-      cardY += 118;
+      cardY += 96;
     }
 
-    ctx.fillStyle = 'rgba(217, 236, 212, 0.6)';
-    ctx.font = '18px ui-monospace, Menlo, monospace';
+    ctx.fillStyle = 'rgba(226,240,230,0.5)';
+    ctx.font = '500 15px "PingFang SC", sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText('CLICK A PROJECT ABOVE OR INSERT A DISK IN THE DRIVE', 64, 710);
+    ctx.fillText('提示：把桌上的软盘插进驱动口，或用鼠标点上面的条目', bodyX + 6, cardY + 4);
   }
 
-  private renderReading(time: number, project: ProjectItem): void {
+  /** 通用窗口框：阴影 + 标题栏 + 红绿灯 */
+  private drawWindowFrame(
+    title: string,
+    time: number,
+    closeId?: string,
+    rect: { x: number; y: number; w: number; h: number } = this.win
+  ): void {
     const ctx = this.ctx;
-    const w = this.width;
+    const win = rect;
 
-    ctx.fillStyle = '#e8f5e9';
-    ctx.font = '600 34px "PingFang SC", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`正在读取《${project.title}》`, w / 2, 310);
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.45)';
+    ctx.shadowBlur = 28;
+    ctx.shadowOffsetY = 12;
+    this.fillRoundRect(win.x, win.y, win.w, win.h, 14, 'rgba(20,30,28,0.97)');
+    ctx.restore();
 
-    const barW = 580;
-    const barX = (w - barW) / 2;
-    ctx.strokeStyle = '#8ec5a8';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(barX, 368, barW, 30);
+    this.strokeRoundRect(win.x, win.y, win.w, win.h, 14, 'rgba(180,215,196,0.22)', 1.5);
 
-    const prog = (Math.sin(time * 9) * 0.5 + 0.5) * 0.5 + 0.38;
-    ctx.fillStyle = '#f2c66d';
-    ctx.fillRect(barX + 6, 374, (barW - 12) * prog, 18);
-
-    ctx.fillStyle = '#98c4ad';
-    ctx.font = '22px ui-monospace, Menlo, monospace';
-    ctx.fillText('LOADING TAPE SECTORS...', w / 2, 438);
-  }
-
-  private renderProject(project: ProjectItem): void {
-    const ctx = this.ctx;
-    const w = this.width;
-    const h = this.height;
-    const viewTop = this.headerH;
-    const viewH = h - this.headerH - this.footerH;
-
-    // 1. 内容视口裁剪区（真实在 CRT 玻璃内滚动）
+    // 标题栏
     ctx.save();
     ctx.beginPath();
-    ctx.rect(0, viewTop, w, viewH);
+    ctx.roundRect(win.x, win.y, win.w, this.titleH + 14, [14, 14, 0, 0]);
+    ctx.clip();
+    const tg = ctx.createLinearGradient(win.x, win.y, win.x, win.y + this.titleH);
+    tg.addColorStop(0, 'rgba(48,66,60,0.95)');
+    tg.addColorStop(1, 'rgba(30,44,40,0.95)');
+    ctx.fillStyle = tg;
+    ctx.fillRect(win.x, win.y, win.w, this.titleH);
+    ctx.restore();
+
+    ctx.fillStyle = 'rgba(180,215,196,0.18)';
+    ctx.fillRect(win.x, win.y + this.titleH, win.w, 1);
+
+    // 红绿灯
+    const lights: Array<{ color: string; id?: string }> = [
+      { color: '#f0625c', id: closeId },
+      { color: '#f0b84c' },
+      { color: '#63c66a' },
+    ];
+    lights.forEach((light, i) => {
+      const cx = win.x + 20 + i * 20;
+      const cy = win.y + this.titleH / 2;
+      ctx.fillStyle = light.color;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+      if (light.id) {
+        this.buttons.push({ id: light.id, x: cx - 12, y: cy - 12, w: 24, h: 24, label: '关闭' });
+      }
+    });
+
+    ctx.fillStyle = 'rgba(240,247,239,0.9)';
+    ctx.font = '600 17px "PingFang SC", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(title, win.x + win.w / 2, win.y + this.titleH / 2 + 1);
+
+    void time;
+  }
+
+  /** 读盘中的小窗口 */
+  private drawReadingWindow(time: number, project: ProjectItem): void {
+    const ctx = this.ctx;
+    const w = this.width;
+    const winW = 460;
+    const winH = 180;
+    const x = (w - winW) / 2;
+    const y = 260;
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.45)';
+    ctx.shadowBlur = 24;
+    this.fillRoundRect(x, y, winW, winH, 14, 'rgba(20,30,28,0.97)');
+    ctx.restore();
+    this.strokeRoundRect(x, y, winW, winH, 14, 'rgba(180,215,196,0.22)', 1.5);
+
+    ctx.fillStyle = 'rgba(240,247,239,0.9)';
+    ctx.font = '600 20px "PingFang SC", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`正在读取《${project.title}》`, x + winW / 2, y + 52);
+
+    const barW = winW - 96;
+    const barX = x + 48;
+    this.strokeRoundRect(barX, y + 84, barW, 14, 7, 'rgba(180,215,196,0.3)', 1.5);
+    const prog = (Math.sin(time * 9) * 0.5 + 0.5) * 0.5 + 0.38;
+    this.fillRoundRect(barX + 3, y + 87, (barW - 6) * prog, 8, 4, '#f0c46c');
+
+    ctx.fillStyle = 'rgba(190,220,200,0.6)';
+    ctx.font = '500 14px ui-monospace, Menlo, monospace';
+    ctx.fillText('READING DISK SECTORS…', x + winW / 2, y + 128);
+  }
+
+  /** 作品窗口：window 框内滚动长图，底部翻页条 */
+  private drawProjectWindow(project: ProjectItem): void {
+    const ctx = this.ctx;
+    const body = this.body;
+    const title = `${project.title}${project.pages.length ? ` — 共 ${project.pages.length} 页` : ''}`;
+    this.drawWindowFrame(title, 0, 'win_close');
+
+    const footerH = 46;
+    const contentH = body.h - footerH;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(body.x, body.y, body.w, contentH);
     ctx.clip();
 
     if (project.pages.length === 0) {
       this.maxScrollY = 0;
-      ctx.fillStyle = '#edf7ee';
-      ctx.font = '600 32px "PingFang SC", sans-serif';
+      ctx.fillStyle = '#eef6ef';
+      ctx.font = '600 30px "PingFang SC", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(project.title, w / 2, viewTop + viewH * 0.42);
+      ctx.fillText(project.title, body.x + body.w / 2, body.y + contentH * 0.42);
 
-      ctx.fillStyle = '#a4cab6';
-      ctx.font = '22px "PingFang SC", sans-serif';
-      ctx.fillText('示例占位软盘 · 可在 config/projects.ts 中替换正式作品', w / 2, viewTop + viewH * 0.54);
+      ctx.fillStyle = 'rgba(190,220,200,0.66)';
+      ctx.font = '20px "PingFang SC", sans-serif';
+      ctx.fillText('示例占位软盘 · 可在 config/projects.ts 中替换正式作品', body.x + body.w / 2, body.y + contentH * 0.54);
     } else {
       const idx = this.getCurrentPageIndex(project);
       const page = project.pages[idx];
       const img = this.imageCache.get(page.image);
 
-      if (!img) {
-        this.preloadCurrentAndNext(project);
-      }
+      if (!img) this.preloadCurrentAndNext(project);
 
       if (img && img.complete && img.naturalWidth > 0) {
-        const padX = 26;
-        const drawW = w - padX * 2 - 14; // 右侧留 14px 给滚动条
+        const padX = 18;
+        const drawW = body.w - padX * 2 - 16;
         const scale = drawW / img.naturalWidth;
         const drawH = img.naturalHeight * scale;
-        const contentPadY = 20;
+        const contentPadY = 16;
 
-        this.maxScrollY = Math.max(0, drawH + contentPadY * 2 - viewH);
+        this.maxScrollY = Math.max(0, drawH + contentPadY * 2 - contentH);
         this.scrollY = THREE.MathUtils.clamp(this.scrollY, 0, this.maxScrollY);
         this.targetScrollY = THREE.MathUtils.clamp(this.targetScrollY, 0, this.maxScrollY);
 
-        // 浅灰阅读底板 + 清晰白底长图
-        ctx.fillStyle = '#101b19';
-        ctx.fillRect(0, viewTop, w, viewH);
+        const drawY = body.y + contentPadY - this.scrollY;
+        ctx.drawImage(img, body.x + padX, drawY, drawW, drawH);
 
-        const drawY = viewTop + contentPadY - this.scrollY;
-        ctx.drawImage(img, padX, drawY, drawW, drawH);
-
-        // 右侧复古细滚动条
         if (this.maxScrollY > 4) {
-          const trackX = w - 16;
-          const trackY = viewTop + 10;
-          const trackH = viewH - 20;
-          ctx.fillStyle = 'rgba(255,255,255,0.12)';
+          const trackX = body.x + body.w - 14;
+          const trackY = body.y + 10;
+          const trackH = contentH - 20;
           this.fillRoundRect(trackX, trackY, 6, trackH, 3, 'rgba(255,255,255,0.12)');
-
-          const thumbH = Math.max(44, (viewH / (drawH + contentPadY * 2)) * trackH);
+          const thumbH = Math.max(44, (contentH / (drawH + contentPadY * 2)) * trackH);
           const ratio = this.scrollY / this.maxScrollY;
-          const thumbY = trackY + ratio * (trackH - thumbH);
-          this.fillRoundRect(trackX, thumbY, 6, thumbH, 3, '#f0c46c');
+          this.fillRoundRect(trackX, trackY + ratio * (trackH - thumbH), 6, thumbH, 3, '#f0c46c');
         }
       } else {
         this.maxScrollY = 0;
-        ctx.fillStyle = '#a4cab6';
-        ctx.font = '24px "PingFang SC", sans-serif';
+        ctx.fillStyle = 'rgba(190,220,200,0.8)';
+        ctx.font = '22px "PingFang SC", sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(`正在载入第 ${idx + 1} 页高清画面…`, w / 2, viewTop + viewH / 2);
+        ctx.fillText(`正在载入第 ${idx + 1} 页高清画面…`, body.x + body.w / 2, body.y + contentH / 2);
       }
     }
     ctx.restore();
 
-    // 2. 顶部复古系统标题栏
-    ctx.fillStyle = '#0c1614';
-    ctx.fillRect(0, 0, w, this.headerH);
-    ctx.strokeStyle = 'rgba(154,198,173,0.28)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(0, this.headerH);
-    ctx.lineTo(w, this.headerH);
-    ctx.stroke();
-
-    ctx.fillStyle = project.accentColor;
-    ctx.fillRect(20, 18, 8, 32);
-
-    ctx.fillStyle = '#eef7ed';
-    ctx.font = '600 24px "PingFang SC", sans-serif';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(project.title, 40, this.headerH / 2);
-
-    // 顶部右侧操作按钮（展开全屏 / 退带）
-    this.drawButton({ id: 'expand', x: w - 252, y: 14, w: 126, h: 40, label: '展开全屏' });
-    this.drawButton({ id: 'eject', x: w - 114, y: 14, w: 94, h: 40, label: '退 带' });
-
-    // 3. 底部翻页与滚轮提示栏
-    const footerY = h - this.footerH;
-    ctx.fillStyle = '#0c1614';
-    ctx.fillRect(0, footerY, w, this.footerH);
-    ctx.strokeStyle = 'rgba(154,198,173,0.28)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(0, footerY);
-    ctx.lineTo(w, footerY);
-    ctx.stroke();
+    // 底部工具栏
+    const footerY = body.y + contentH;
+    ctx.fillStyle = 'rgba(26,38,35,0.96)';
+    ctx.fillRect(body.x, footerY, body.w, footerH);
+    ctx.fillStyle = 'rgba(180,215,196,0.18)';
+    ctx.fillRect(body.x, footerY, body.w, 1);
 
     const total = project.pages.length;
     const idx = this.getCurrentPageIndex(project);
+
     this.drawButton({
       id: 'prev',
-      x: 24,
-      y: footerY + 13,
-      w: 136,
-      h: 40,
+      x: body.x + 16,
+      y: footerY + 7,
+      w: 112,
+      h: 32,
       label: '◀ 上一页',
       disabled: total === 0 || idx === 0,
     });
-
+    this.drawButton({
+      id: 'eject',
+      x: body.x + body.w / 2 - 62,
+      y: footerY + 7,
+      w: 124,
+      h: 32,
+      label: '退出软盘',
+    });
     this.drawButton({
       id: 'next',
-      x: w - 160,
-      y: footerY + 13,
-      w: 136,
-      h: 40,
+      x: body.x + body.w - 128,
+      y: footerY + 7,
+      w: 112,
+      h: 32,
       label: '下一页 ▶',
       disabled: total === 0 || idx >= total - 1,
     });
-
-    ctx.fillStyle = '#d3eadb';
-    ctx.font = '600 22px ui-monospace, Menlo, monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const centerText =
-      total > 0
-        ? `第 ${idx + 1} / ${total} 页  ·  滚轮上下浏览长图  ·  点击画面放大`
-        : '示例盘';
-    ctx.fillText(centerText, w / 2, footerY + this.footerH / 2);
   }
 
   private drawButton(btn: CrtButtonRect): void {
