@@ -1,6 +1,15 @@
 import './style.css';
 import { DeskExperience } from './scene/DeskExperience';
 import { ProjectReader } from './ui/ProjectReader';
+import { detectQuality, hasWebGL, LITE_PAGE_URL } from './config/quality';
+
+// 没有 WebGL（老设备、内嵌浏览器、禁用了硬件加速）时，直接走纯 HTML 简版页，
+// 不留一个白屏或一句「加载失败」给访客。
+if (!hasWebGL()) {
+  window.location.replace(LITE_PAGE_URL);
+}
+
+const quality = detectQuality();
 
 const canvas = document.getElementById('scene-canvas') as HTMLCanvasElement;
 const loadingOverlay = document.getElementById('loading-overlay') as HTMLDivElement;
@@ -59,7 +68,7 @@ const experience = new DeskExperience(canvas, {
   onZoomImage(src, caption) {
     reader.openLightbox(src, caption);
   },
-});
+}, quality);
 
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
@@ -84,6 +93,12 @@ window.addEventListener('keydown', (e) => {
     }
   }
 });
+
+// 手机上作品带不在画面里，把首屏提示换成触摸场景下真正可用的引导
+if (window.innerWidth < 900) {
+  const hintText = onboardingHint.querySelector('span');
+  if (hintText) hintText.textContent = '轻点画面里的物件：电脑看作品、台灯开关、窗户看夜景';
+}
 
 dismissHintBtn.addEventListener('click', () => {
   onboardingHint.hidden = true;

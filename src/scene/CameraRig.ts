@@ -30,6 +30,9 @@ export class CameraRig {
   private targetLook = new THREE.Vector3().copy(this.deskTarget);
 
   private monitorWidth = 0.38;
+  private deskFov: number = SITE_CONFIG.camera.deskFov;
+  /** 竖屏时相机额外后退的距离：手机横向视野窄，只放宽 FOV 会显得贴脸，配合后退才自然 */
+  private portraitZoom = 0;
   private targetFov = SITE_CONFIG.camera.deskFov;
   private transitionProgress = 1;
   private transitionDuration = 0.75;
@@ -67,6 +70,14 @@ export class CameraRig {
     onTransitionSettled?: (mode: CameraMode) => void
   ) {
     this.camera = new THREE.PerspectiveCamera(SITE_CONFIG.camera.deskFov, aspect, 0.04, 120);
+    this.deskFov = this.computeDeskFov(aspect);
+    this.portraitZoom = aspect < 0.8 ? 0.55 : 0;
+    this.deskZoom = this.portraitZoom;
+    this.targetDeskZoom = this.portraitZoom;
+    this.camera.fov = this.deskFov;
+    this.targetFov = this.deskFov;
+    this.startFov = this.deskFov;
+    this.camera.updateProjectionMatrix();
     this.camera.position.copy(this.deskPos);
     this.camera.lookAt(this.deskTarget);
     this.onModeChange = onModeChange;
@@ -163,11 +174,33 @@ export class CameraRig {
 
   public setAspect(aspect: number): void {
     this.camera.aspect = aspect;
+    this.deskFov = this.computeDeskFov(aspect);
+    this.portraitZoom = aspect < 0.8 ? 0.55 : 0;
     if (this.mode === 'monitor') {
       this.targetFov = this.getMonitorFov();
       if (this.transitionProgress >= 1) this.camera.fov = this.targetFov;
+    } else if (this.transitionProgress >= 1) {
+      // 竖屏手机上保持横向视野不丢：按宽高比换算出更大的垂直 FOV，否则只能看到桌子中间一小块
+      this.targetFov = this.mode === 'desk' ? this.deskFov : SITE_CONFIG.camera.windowFov;
+      this.camera.fov = this.targetFov;
+      if (this.mode === 'desk') {
+        this.targetDeskZoom = this.portraitZoom;
+        this.deskZoom = this.portraitZoom;
+      }
     }
     this.camera.updateProjectionMatrix();
+  }
+
+  /**
+   * 以「横向视野恒定」为目标换算垂直 FOV：
+   * 16:9 桌面上约等于原来的 45°，越接近竖屏垂直 FOV 越大（上限 78°，再大就会明显透视变形）。
+   */
+  private computeDeskFov(aspect: number): number {
+    const targetHorizontalFov = 68;
+    const vRaw = THREE.MathUtils.radToDeg(
+      2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(targetHorizontalFov) / 2) / Math.max(aspect, 0.35))
+    );
+    return THREE.MathUtils.clamp(vRaw, SITE_CONFIG.camera.deskFov, 78);
   }
 
   private getMonitorFov(): number {
@@ -274,11 +307,11 @@ export class CameraRig {
     this.useWindowArc = prev === 'window';
     this.targetDeskYaw = 0;
     this.targetDeskPitch = 0;
-    this.targetDeskZoom = 0;
+    this.targetDeskZoom = this.portraitZoom;
     this.deskYaw = 0;
     this.deskPitch = 0;
-    this.deskZoom = 0;
-    this.startTransition(this.deskPos, this.deskTarget, SITE_CONFIG.camera.deskFov, 0.72);
+    this.deskZoom = this.portraitZoom;
+    this.startTransition(this.deskPos, this.deskTarget, this.deskFov, 0.72);
     this.onModeChange?.('desk');
   }
 

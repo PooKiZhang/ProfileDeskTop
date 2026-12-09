@@ -7,6 +7,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { INTERACTIVE_META, type InteractiveTargetMeta } from '../config/siteConfig';
+import { detectQuality, type QualitySettings } from '../config/quality';
 import { type ProjectItem } from '../config/projects';
 import { CameraRig, type CameraMode } from './CameraRig';
 import { WindowView } from './WindowView';
@@ -32,7 +33,8 @@ export class DeskExperience {
   private readonly canvas: HTMLCanvasElement;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly composer: EffectComposer;
-  private readonly bloomPass: UnrealBloomPass;
+  private readonly bloomPass: UnrealBloomPass | null;
+  private readonly quality: QualitySettings;
   private readonly scene: THREE.Scene;
   private readonly cameraRig: CameraRig;
   private readonly windowView: WindowView;
@@ -57,20 +59,25 @@ export class DeskExperience {
   private lastTouchY = 0;
   private animId = 0;
 
-  constructor(canvas: HTMLCanvasElement, callbacks: DeskCallbacks = {}) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    callbacks: DeskCallbacks = {},
+    quality: QualitySettings = detectQuality()
+  ) {
     this.canvas = canvas;
     this.callbacks = callbacks;
+    this.quality = quality;
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
+      antialias: quality.antialias,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, quality.pixelRatioCap));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.02;
-    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.enabled = quality.shadows;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
@@ -87,15 +94,20 @@ export class DeskExperience {
 
     // 电影级后处理：克制的光学微泛光（仅作用于灯泡、烛火、LED 等高光点）+ ACES 色彩输出
     this.composer = new EffectComposer(this.renderer);
-    this.composer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.composer.setPixelRatio(Math.min(window.devicePixelRatio, quality.pixelRatioCap));
     this.composer.addPass(new RenderPass(this.scene, this.cameraRig.camera));
-    this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(window.innerWidth, window.innerHeight),
-      0.22,
-      0.42,
-      0.88
-    );
-    this.composer.addPass(this.bloomPass);
+    // 泛光只在完整画质档开启：它是全屏模糊，移动端最贵的一笔开销
+    if (quality.bloom) {
+      this.bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(window.innerWidth, window.innerHeight),
+        0.22,
+        0.42,
+        0.88
+      );
+      this.composer.addPass(this.bloomPass);
+    } else {
+      this.bloomPass = null;
+    }
     this.composer.addPass(new OutputPass());
 
     this.windowView = new WindowView();
@@ -141,7 +153,7 @@ export class DeskExperience {
     this.callbacks.onLoadProgress?.(0.25, '正在加载三楼书桌 3D 模型与烘焙光影…');
 
     loader.load(
-      '/models/desk_scene.glb?v=studio11',
+      this.quality.modelUrl,
       (gltf) => {
         const root = gltf.scene;
         root.traverse((obj) => {
@@ -437,7 +449,7 @@ export class DeskExperience {
     const h = window.innerHeight;
     this.renderer.setSize(w, h);
     this.composer.setSize(w, h);
-    this.bloomPass.setSize(w, h);
+    this.bloomPass?.setSize(w, h);
     this.cameraRig.setAspect(w / h);
   };
 
@@ -650,6 +662,7 @@ export class DeskExperience {
 
   public dispose(): void {
     cancelAnimationFrame(this.animId);
+    this.bloomPass?.dispose();
     window.removeEventListener('resize', this.handleResize);
     this.canvas.removeEventListener('pointermove', this.handlePointerMove);
     this.canvas.removeEventListener('pointerdown', this.handlePointerDown);

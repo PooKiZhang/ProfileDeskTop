@@ -4,6 +4,20 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>三楼窗前的书桌 · 个人作品集</title>
+    <meta
+      name="description"
+      content="一个可以走进去的 3D 书桌：窗边一台复古电脑，插上软盘就能看作品。也可以在简版页面里直接阅读文字与项目。"
+    />
+    <meta name="theme-color" content="#0b1220" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="三楼窗前的书桌 · 个人作品集" />
+    <meta
+      property="og:description"
+      content="窗边一台复古电脑，插上软盘看作品。"
+    />
+    <meta property="og:image" content="/og/desk-cover.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="/og/desk-cover.jpg" />
   </head>
   <body>
     <div id="app">
@@ -27,6 +41,7 @@
           <button type="button" class="nav-pill" data-action="projects">作品</button>
           <button type="button" class="nav-pill" data-action="resume">简历</button>
           <button type="button" class="nav-pill" data-action="contact">联系</button>
+          <a class="nav-pill" href="/lite.html" title="无需 3D，直接阅读文字与项目">简版</a>
         </nav>
       </header>
 
@@ -92,5 +107,11 @@
     </div>
 
     <script type="module" src="/src/main.ts"></script>
+    <noscript>
+      <div style="padding:24px;font-family:system-ui;text-align:center">
+        这个页面是一个 3D 场景，需要开启 JavaScript。
+        <a href="/lite.html">点这里看纯文字版本</a>
+      </div>
+    </noscript>
   </body>
 </html>
