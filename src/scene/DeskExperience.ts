@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -135,10 +136,12 @@ export class DeskExperience {
 
   private loadDeskModel(): void {
     const loader = new GLTFLoader();
+    // 模型已用 Meshopt 压缩几何体（30MB → 6.5MB），必须挂上解码器才能解析
+    loader.setMeshoptDecoder(MeshoptDecoder);
     this.callbacks.onLoadProgress?.(0.25, '正在加载三楼书桌 3D 模型与烘焙光影…');
 
     loader.load(
-      '/models/desk_scene.glb?v=studio10',
+      '/models/desk_scene.glb?v=studio11',
       (gltf) => {
         const root = gltf.scene;
         root.traverse((obj) => {
