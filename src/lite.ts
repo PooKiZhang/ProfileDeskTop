@@ -1,8 +1,12 @@
 import { PROJECTS, type ProjectItem } from './config/projects';
 import { PROFILE } from './config/profile';
 import { SITE_CONFIG } from './config/siteConfig';
+import { CalculatorWidget } from './ui/CalculatorWidget';
 
 const root = document.getElementById('lite-root') as HTMLElement;
+
+/** 计算器实例（hero 里的入口要能把下面那台叫起来） */
+let calcWidget: CalculatorWidget | null = null;
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -52,6 +56,16 @@ function renderHero(): HTMLElement {
     contact.appendChild(el('span', 'contact-empty', '联系方式待补充'));
   }
   hero.appendChild(contact);
+
+  // 彩蛋入口：把页面底部那台计算器叫到眼前
+  const calcEntry = el('button', 'calc-entry', '算点东西 →');
+  calcEntry.type = 'button';
+  calcEntry.addEventListener('click', () => {
+    const section = document.getElementById('calculator');
+    section?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    window.setTimeout(() => calcWidget?.openFrom(null), 460);
+  });
+  hero.appendChild(calcEntry);
 
   return hero;
 }
@@ -125,6 +139,24 @@ function renderResume(): HTMLElement {
   return section;
 }
 
+function renderCalculator(): HTMLElement {
+  const section = el('section', 'block');
+  section.id = 'calculator';
+  section.appendChild(el('h2', 'block-title', '随手算点东西'));
+  section.appendChild(
+    el(
+      'p',
+      'block-note',
+      '桌上那台 Braun 计算器，简版里也留着：点一下拿起来，屏幕会飞到你眼前，背景自动虚掉。'
+    )
+  );
+  const host = el('div');
+  section.appendChild(host);
+  calcWidget = new CalculatorWidget({ mount: host });
+  section.appendChild(el('p', 'calc-hint', '键盘也能直接敲：数字、+ − × ÷、回车等于、Esc 放回桌上'));
+  return section;
+}
+
 function render(): void {
   root.appendChild(renderHero());
 
@@ -137,6 +169,7 @@ function render(): void {
   root.appendChild(projects);
 
   root.appendChild(renderResume());
+  root.appendChild(renderCalculator());
 }
 
 render();

@@ -293,3 +293,28 @@ body {
     gap: 8px;
   }
 }
+/* hero 里的计算器彩蛋入口 */
+.calc-entry {
+  margin-top: 18px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition:
+    background 0.2s ease,
+    border-color 0.2s ease;
+}
+
+.calc-entry:hover {
+  background: var(--paper-deep);
+  border-color: var(--ink);
+}
+
+.calc-hint {
+  text-wrap: balance;
+}

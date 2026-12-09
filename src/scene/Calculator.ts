@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { CALC_KEYPAD, CalculatorEngine } from '../core/calculatorEngine';
 
 /**
  * 桌上那台 Braun 风格计算器：程序化建模 + 真实四则运算。
@@ -13,8 +14,6 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
  * 2) 悬停状态点按键真的参与计算，点背景飞回原位。
  * 飞行动画由本类自己驱动（focusOn / flyHome），相机只负责在同一时间推到特写机位。
  */
-
-type Operator = '+' | '-' | '*' | '/' | null;
 
 export interface CalculatorButton {
   id: string;
@@ -45,52 +44,6 @@ const KEY_YELLOW = 0xe6b52c;
 const LCD_BG = '#9aa693';
 const LCD_INK = '#17200f';
 
-interface KeySpec {
-  id: string;
-  glyph: string;
-  /** 'dark' 功能列 / 'light' 数字 / 'yellow' 等号 */
-  tone: 'dark' | 'light' | 'yellow';
-}
-
-/** 5 列 × 5 行，按真机排布 */
-const KEYPAD: KeySpec[][] = [
-  [
-    { id: 'memAdd', glyph: 'M+', tone: 'dark' },
-    { id: 'memSub', glyph: 'M−', tone: 'dark' },
-    { id: 'memRecall', glyph: 'MR', tone: 'dark' },
-    { id: 'memClear', glyph: 'MC', tone: 'dark' },
-    { id: 'divide', glyph: '÷', tone: 'dark' },
-  ],
-  [
-    { id: 'sqrt', glyph: '√', tone: 'dark' },
-    { id: '7', glyph: '7', tone: 'light' },
-    { id: '8', glyph: '8', tone: 'light' },
-    { id: '9', glyph: '9', tone: 'light' },
-    { id: 'multiply', glyph: '×', tone: 'dark' },
-  ],
-  [
-    { id: 'percent', glyph: '%', tone: 'dark' },
-    { id: '4', glyph: '4', tone: 'light' },
-    { id: '5', glyph: '5', tone: 'light' },
-    { id: '6', glyph: '6', tone: 'light' },
-    { id: 'minus', glyph: '−', tone: 'dark' },
-  ],
-  [
-    { id: 'reciprocal', glyph: '1/x', tone: 'dark' },
-    { id: '1', glyph: '1', tone: 'light' },
-    { id: '2', glyph: '2', tone: 'light' },
-    { id: '3', glyph: '3', tone: 'light' },
-    { id: 'plus', glyph: '+', tone: 'dark' },
-  ],
-  [
-    { id: 'clear', glyph: 'C', tone: 'dark' },
-    { id: '0', glyph: '0', tone: 'light' },
-    { id: 'dot', glyph: '·', tone: 'light' },
-    { id: 'equals', glyph: '=', tone: 'yellow' },
-    { id: 'plus', glyph: '+', tone: 'dark' },
-  ],
-];
-
 const COL_X = [-0.024, -0.012, 0, 0.012, 0.024];
 const ROW_Z = [0.002, 0.0165, 0.031, 0.0455, 0.06];
 const KEY_R = 0.0056;
@@ -120,14 +73,8 @@ export class Calculator {
   private hoveredId: string | null = null;
   private focused = false;
 
-  // —— 运算状态 ——
-  private entry = '0';
-  private stored: number | null = null;
-  private op: Operator = null;
-  private freshEntry = true;
-  private memory = 0;
-  private hasMemory = false;
-  private justEvaluated = false;
+  // —— 运算状态（与简版页共用同一套内核）——
+  private readonly engine = new CalculatorEngine();
 
   private readonly geoms: THREE.BufferGeometry[] = [];
   private readonly mats: THREE.Material[] = [];
@@ -261,7 +208,7 @@ export class Calculator {
   }
 
   private buildKeypad(shadows: boolean): void {
-    KEYPAD.forEach((row, r) => {
+    CALC_KEYPAD.forEach((row, r) => {
       row.forEach((spec, c) => {
         // 右列在真机上是深灰的运算符列，行内位置固定，这里直接按 tone 上色
         const color =
@@ -323,41 +270,6 @@ export class Calculator {
 
   // —— 运算 ——
 
-  private get current(): number {
-    const v = Number.parseFloat(this.entry);
-    return Number.isFinite(v) ? v : 0;
-  }
-
-  private applyOp(a: number, b: number, op: Operator): number {
-    switch (op) {
-      case '+':
-        return a + b;
-      case '-':
-        return a - b;
-      case '*':
-        return a * b;
-      case '/':
-        return b === 0 ? Number.NaN : a / b;
-      default:
-        return b;
-    }
-  }
-
-  private format(value: number): string {
-    if (!Number.isFinite(value)) return 'Error';
-    const abs = Math.abs(value);
-    if (abs !== 0 && (abs >= 1e10 || abs < 1e-7)) {
-      return value
-        .toExponential(5)
-        .replace('e', 'E')
-        .replace('E+', 'E');
-    }
-    const rounded = Number.parseFloat(value.toPrecision(11));
-    let text = String(rounded);
-    if (text.length > 12) text = rounded.toFixed(8).replace(/0+$/, '').replace(/\.$/, '');
-    return text;
-  }
-
   /** 按键入口：id 形如 '7_1_1'（含行列）或 'plus_3_4' */
   public press(meshId: string, time: number): void {
     const btn = this.buttons.find((b) => b.id === meshId);
@@ -367,121 +279,8 @@ export class Calculator {
     if (typeof window !== 'undefined' && (window as unknown as { __calcLog?: string[] }).__calcLog) {
       (window as unknown as { __calcLog: string[] }).__calcLog.push(key);
     }
-    this.handleKey(key);
-  }
-
-  private handleKey(key: string): void {
-    if (/^\d$/.test(key)) {
-      if (this.freshEntry || this.justEvaluated) {
-        this.entry = key;
-        this.freshEntry = false;
-        this.justEvaluated = false;
-      } else if (this.entry.replace('-', '').replace('.', '').length < 10) {
-        this.entry = this.entry === '0' ? key : this.entry + key;
-      }
-      this.renderLcd();
-      return;
-    }
-
-    if (key === 'dot') {
-      if (this.freshEntry || this.justEvaluated) {
-        this.entry = '0.';
-        this.freshEntry = false;
-        this.justEvaluated = false;
-      } else if (!this.entry.includes('.')) {
-        this.entry += '.';
-      }
-      this.renderLcd();
-      return;
-    }
-
-    if (key === 'plus' || key === 'minus' || key === 'multiply' || key === 'divide') {
-      const op: Operator = key === 'plus' ? '+' : key === 'minus' ? '-' : key === 'multiply' ? '*' : '/';
-      const current = this.current;
-      if (this.stored !== null && this.op && !this.freshEntry) {
-        const result = this.applyOp(this.stored, current, this.op);
-        this.entry = this.format(result);
-        this.stored = result;
-      } else {
-        this.stored = current;
-      }
-      this.op = op;
-      this.freshEntry = true;
-      this.justEvaluated = false;
-      this.renderLcd();
-      return;
-    }
-
-    if (key === 'equals') {
-      if (this.stored !== null && this.op) {
-        const result = this.applyOp(this.stored, this.current, this.op);
-        this.entry = this.format(result);
-        this.stored = null;
-        this.op = null;
-        this.freshEntry = true;
-        this.justEvaluated = true;
-      }
-      this.renderLcd();
-      return;
-    }
-
-    if (key === 'clear') {
-      this.entry = '0';
-      this.stored = null;
-      this.op = null;
-      this.freshEntry = true;
-      this.justEvaluated = false;
-      this.renderLcd();
-      return;
-    }
-
-    if (key === 'sqrt') {
-      const v = this.current;
-      this.entry = this.format(v < 0 ? Number.NaN : Math.sqrt(v));
-      this.freshEntry = true;
-      this.justEvaluated = true;
-      this.renderLcd();
-      return;
-    }
-
-    if (key === 'percent') {
-      this.entry = this.format(this.current / 100);
-      this.freshEntry = true;
-      this.justEvaluated = true;
-      this.renderLcd();
-      return;
-    }
-
-    if (key === 'reciprocal') {
-      const v = this.current;
-      this.entry = this.format(v === 0 ? Number.NaN : 1 / v);
-      this.freshEntry = true;
-      this.justEvaluated = true;
-      this.renderLcd();
-      return;
-    }
-
-    if (key === 'memAdd' || key === 'memSub') {
-      this.memory += key === 'memAdd' ? this.current : -this.current;
-      this.hasMemory = true;
-      this.freshEntry = true;
-      this.renderLcd();
-      return;
-    }
-
-    if (key === 'memRecall') {
-      this.entry = this.format(this.memory);
-      this.freshEntry = true;
-      this.justEvaluated = true;
-      this.renderLcd();
-      return;
-    }
-
-    if (key === 'memClear') {
-      this.memory = 0;
-      this.hasMemory = false;
-      this.renderLcd();
-    }
+    this.engine.press(key);
+    this.renderLcd();
   }
 
   private renderLcd(): void {
@@ -500,18 +299,18 @@ export class Calculator {
     ctx.lineWidth = 6;
     ctx.strokeRect(3, 3, w - 6, h - 6);
 
-    const opGlyph =
-      this.op === '*' ? '×' : this.op === '/' ? '÷' : this.op === '-' ? '−' : this.op === '+' ? '+' : '';
+    const state = this.engine.state;
+    const opGlyph = state.opGlyph;
 
     ctx.fillStyle = LCD_INK;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.font = '600 40px ui-monospace, "SF Mono", Menlo, monospace';
-    if (this.hasMemory) ctx.fillText('M', 18, 34);
+    if (state.hasMemory) ctx.fillText('M', 18, 34);
     ctx.font = '600 44px ui-monospace, "SF Mono", Menlo, monospace';
     if (opGlyph) ctx.fillText(opGlyph, 18, h - 38);
 
-    let text = this.entry;
+    let text = state.value;
     if (text === 'Error') text = 'ERROR';
     ctx.textAlign = 'right';
     ctx.font = `600 ${text.length > 7 ? 62 : 78}px ui-monospace, "SF Mono", Menlo, monospace`;

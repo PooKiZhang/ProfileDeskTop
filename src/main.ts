@@ -2,6 +2,7 @@ import './style.css';
 import { DeskExperience } from './scene/DeskExperience';
 import { ProjectReader } from './ui/ProjectReader';
 import { detectQuality, hasWebGL, LITE_PAGE_URL } from './config/quality';
+import { mountCalculatorFab } from './ui/CalculatorWidget';
 
 // 没有 WebGL（老设备、内嵌浏览器、禁用了硬件加速）时，直接走纯 HTML 简版页，
 // 不留一个白屏或一句「加载失败」给访客。
@@ -70,7 +71,13 @@ const experience = new DeskExperience(canvas, {
   },
 }, quality);
 
+// 手机端：桌面上那台计算器在画面里太小，给一个悬浮入口把同一个计算器叫到眼前
+const calculatorWidget = mountCalculatorFab(document.body);
+
 window.addEventListener('keydown', (e) => {
+  // 计算器开着时键盘归它用，别再触发「返回桌面」
+  if (calculatorWidget.isOpen()) return;
+
   if (e.key === 'Escape') {
     if (reader.handleEscape()) return;
     if (experience.getCameraMode() !== 'desk') {
