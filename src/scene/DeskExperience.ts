@@ -14,6 +14,7 @@ import { WindowView } from './WindowView';
 import { LightingController } from './LightingController';
 import { TapeDeckController, type TapeDeckPhase } from './TapeDeckController';
 import { CrtDisplayRenderer } from './CrtDisplayRenderer';
+import { addDeskBooks } from './DeskDecor';
 
 export interface DeskCallbacks {
   onLoadProgress?: (ratio: number, message: string) => void;
@@ -35,6 +36,7 @@ export class DeskExperience {
   private readonly composer: EffectComposer;
   private readonly bloomPass: UnrealBloomPass | null;
   private readonly quality: QualitySettings;
+  private booksDecor: THREE.Group | null = null;
   private readonly scene: THREE.Scene;
   private readonly cameraRig: CameraRig;
   private readonly windowView: WindowView;
@@ -191,6 +193,7 @@ export class DeskExperience {
         this.cameraRig.syncSceneAnchors(root);
         this.lighting.bindSceneObjects(root);
         this.tapeDeck.bindSceneObjects(root);
+        this.booksDecor = addDeskBooks(this.scene, root, { shadows: this.quality.shadows });
         this.setupRetroScreens(root);
 
         this.crtPowerBtnMesh = root.getObjectByName('crt_power_btn') ?? null;
@@ -668,6 +671,16 @@ export class DeskExperience {
     this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
     window.removeEventListener('pointerup', this.handlePointerUp);
     this.canvas.removeEventListener('wheel', this.handleWheel);
+    if (this.booksDecor) {
+      this.booksDecor.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.geometry.dispose();
+          (obj.material as THREE.Material).dispose();
+        }
+      });
+      this.booksDecor.removeFromParent();
+      this.booksDecor = null;
+    }
     this.renderer.dispose();
   }
 }
