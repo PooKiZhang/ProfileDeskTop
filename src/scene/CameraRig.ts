@@ -71,7 +71,7 @@ export class CameraRig {
   ) {
     this.camera = new THREE.PerspectiveCamera(SITE_CONFIG.camera.deskFov, aspect, 0.04, 120);
     this.deskFov = this.computeDeskFov(aspect);
-    this.portraitZoom = aspect < 0.8 ? 0.55 : 0;
+    this.portraitZoom = aspect < 0.8 ? 0.35 : 0;
     this.deskZoom = this.portraitZoom;
     this.targetDeskZoom = this.portraitZoom;
     this.camera.fov = this.deskFov;
@@ -137,8 +137,9 @@ export class CameraRig {
    * - 支持从低平视一直拉高到约 36° 俯瞰桌面全景
    */
   private getAdaptiveLimits(dist: number): OrbitLimits {
-    const minDist = 0.60;
-    const maxDist = 3.30;
+    const minDist = 0.55;
+    // 上限从 3.30 收到 2.20：再往外拉就会退到房间中央，显示器在画面里只剩一小块
+    const maxDist = 2.20;
     const clampedDist = THREE.MathUtils.clamp(dist, minDist, maxDist);
     const t = (clampedDist - minDist) / (maxDist - minDist); // 0 = 最近，1 = 最远
 
@@ -175,7 +176,7 @@ export class CameraRig {
   public setAspect(aspect: number): void {
     this.camera.aspect = aspect;
     this.deskFov = this.computeDeskFov(aspect);
-    this.portraitZoom = aspect < 0.8 ? 0.55 : 0;
+    this.portraitZoom = aspect < 0.8 ? 0.35 : 0;
     if (this.mode === 'monitor') {
       this.targetFov = this.getMonitorFov();
       if (this.transitionProgress >= 1) this.camera.fov = this.targetFov;
