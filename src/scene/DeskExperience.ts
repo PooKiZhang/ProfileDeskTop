@@ -1,0 +1,657 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { INTERACTIVE_META, type InteractiveTargetMeta } from '../config/siteConfig';
+import { type ProjectItem } from '../config/projects';
+import { CameraRig, type CameraMode } from './CameraRig';
+import { WindowView } from './WindowView';
+import { LightingController } from './LightingController';
+import { TapeDeckController, type TapeDeckPhase } from './TapeDeckController';
+import { CrtDisplayRenderer } from './CrtDisplayRenderer';
+
+export interface DeskCallbacks {
+  onLoadProgress?: (ratio: number, message: string) => void;
+  onReady?: () => void;
+  onHoverChange?: (meta: InteractiveTargetMeta | null, clientX: number, clientY: number) => void;
+  onModeChange?: (mode: CameraMode) => void;
+  onLampToggle?: (isOn: boolean) => void;
+  onPowerChange?: (isOn: boolean) => void;
+  onTapePhaseChange?: (phase: TapeDeckPhase, project: ProjectItem | null) => void;
+  onProjectLoaded?: (project: ProjectItem) => void;
+  onProjectEjected?: () => void;
+  onExpandProject?: (project: ProjectItem) => void;
+  onZoomImage?: (src: string, caption: string) => void;
+}
+
+export class DeskExperience {
+  private readonly canvas: HTMLCanvasElement;
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly composer: EffectComposer;
+  private readonly bloomPass: UnrealBloomPass;
+  private readonly scene: THREE.Scene;
+  private readonly cameraRig: CameraRig;
+  private readonly windowView: WindowView;
+  private readonly lighting: LightingController;
+  private readonly tapeDeck: TapeDeckController;
+  private readonly crtDisplay: CrtDisplayRenderer;
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly pointer = new THREE.Vector2();
+  private readonly clock = new THREE.Clock();
+  private readonly callbacks: DeskCallbacks;
+
+  private interactiveObjects: THREE.Object3D[] = [];
+  private crtDisplaySurface: THREE.Mesh | null = null;
+  private crtPowerBtnMesh: THREE.Object3D | null = null;
+  private crtScreenMat: THREE.MeshStandardMaterial | null = null;
+  private crtPowerLedMat: THREE.MeshStandardMaterial | null = null;
+
+  private hoveredMeta: InteractiveTargetMeta | null = null;
+  private powerOn = true;
+  private pointerDownPos = { x: 0, y: 0 };
+  private isDraggingCrtScroll = false;
+  private lastTouchY = 0;
+  private animId = 0;
+
+  constructor(canvas: HTMLCanvasElement, callbacks: DeskCallbacks = {}) {
+    this.canvas = canvas;
+    this.callbacks = callbacks;
+
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.02;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x0b1220);
+
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.14;
+    pmrem.dispose();
+
+    this.cameraRig = new CameraRig(window.innerWidth / window.innerHeight, (mode) => {
+      this.callbacks.onModeChange?.(mode);
+    });
+
+    // 电影级后处理：克制的光学微泛光（仅作用于灯泡、烛火、LED 等高光点）+ ACES 色彩输出
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.composer.addPass(new RenderPass(this.scene, this.cameraRig.camera));
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      0.22,
+      0.42,
+      0.88
+    );
+    this.composer.addPass(this.bloomPass);
+    this.composer.addPass(new OutputPass());
+
+    this.windowView = new WindowView();
+    this.scene.add(this.windowView.group);
+
+    this.lighting = new LightingController(this.scene);
+
+    this.crtDisplay = new CrtDisplayRenderer({
+      onSelectTape: (projectId) => this.selectProjectTape(projectId),
+      onEjectTape: () => this.ejectProjectTape(),
+      onExpandProject: (project) => this.callbacks.onExpandProject?.(project),
+      onZoomImage: (src, caption) => this.callbacks.onZoomImage?.(src, caption),
+    });
+
+    this.tapeDeck = new TapeDeckController({
+      onPhaseChange: (phase, project) => {
+        this.crtDisplay.setState(phase, project);
+        this.callbacks.onTapePhaseChange?.(phase, project);
+      },
+      onLoaded: (project) => {
+        this.crtDisplay.setState('loaded', project);
+        this.callbacks.onProjectLoaded?.(project);
+        // 装带读取完成后自动推近大显示器，直接在 3D 显示器内浏览项目
+        if (this.powerOn) {
+          this.cameraRig.goToMonitor();
+        }
+      },
+      onEjected: () => {
+        this.crtDisplay.setState('idle', null);
+        this.callbacks.onProjectEjected?.();
+      },
+    });
+
+    this.bindEvents();
+    this.loadDeskModel();
+    this.animate();
+  }
+
+  private loadDeskModel(): void {
+    const loader = new GLTFLoader();
+    this.callbacks.onLoadProgress?.(0.25, '正在加载三楼书桌 3D 模型与烘焙光影…');
+
+    loader.load(
+      '/models/desk_scene.glb?v=studio10',
+      (gltf) => {
+        const root = gltf.scene;
+        root.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            const isGlass =
+              obj.name === 'window_interactive' ||
+              obj.name === 'org_clear_lid' ||
+              obj.name === 'cd_dust_cover';
+            // 墙体与天花板（16~18cm 实体厚度网格）必须开启 castShadow，这样窗外月光只从真实窗户洞口照入室内，绝不会穿墙把挂画影子投到侧墙上
+            obj.castShadow = !isGlass && obj.name !== 'room_floor' && obj.name !== 'persian_rug';
+            obj.receiveShadow = !isGlass;
+
+            if (isGlass && obj.material instanceof THREE.MeshStandardMaterial) {
+              obj.material.transparent = true;
+              obj.material.opacity = obj.name === 'window_interactive' ? 0.025 : 0.24;
+              obj.material.depthWrite = false;
+            }
+
+            if (
+              (obj.name === 'lamp_head' || obj.name.startsWith('lamp_head_')) &&
+              obj.material instanceof THREE.MeshStandardMaterial
+            ) {
+              // 金属灯罩双面实体化并开启双面投影，彻底杜绝台灯光线从薄壁金属罩背面穿透漏光
+              obj.material.side = THREE.DoubleSide;
+              obj.material.shadowSide = THREE.DoubleSide;
+            }
+
+            if (obj.name in INTERACTIVE_META || obj.name.startsWith('lamp_head_') || obj.name === 'lamp_bulb') {
+              this.interactiveObjects.push(obj);
+            }
+          }
+        });
+
+        this.scene.add(root);
+        this.cameraRig.syncSceneAnchors(root);
+        this.lighting.bindSceneObjects(root);
+        this.tapeDeck.bindSceneObjects(root);
+        this.setupRetroScreens(root);
+
+        this.crtPowerBtnMesh = root.getObjectByName('crt_power_btn') ?? null;
+        const led = root.getObjectByName('crt_power_led') as THREE.Mesh | undefined;
+        if (led && led.material instanceof THREE.MeshStandardMaterial) {
+          this.crtPowerLedMat = led.material;
+        }
+        this.applyPowerVisuals();
+
+        this.callbacks.onLoadProgress?.(1, '场景已就绪');
+        this.callbacks.onReady?.();
+      },
+      (xhr) => {
+        if (xhr.total > 0) {
+          const ratio = 0.25 + (xhr.loaded / xhr.total) * 0.7;
+          this.callbacks.onLoadProgress?.(ratio, '正在载入书桌模型与材质…');
+        }
+      },
+      (err) => {
+        console.error('Failed to load desk_scene.glb:', err);
+        this.callbacks.onLoadProgress?.(1, '模型加载失败，请检查构建输出');
+      }
+    );
+  }
+
+  private attachOverlayPlane(
+    target: THREE.Mesh,
+    width: number,
+    height: number,
+    mat: THREE.Material,
+    face: 'front' | 'top',
+    offset = 0.002,
+    name?: string
+  ): THREE.Mesh {
+    target.geometry.computeBoundingBox();
+    const bbox = target.geometry.boundingBox;
+    const cx = bbox ? (bbox.min.x + bbox.max.x) * 0.5 : 0;
+    const cy = bbox ? (bbox.min.y + bbox.max.y) * 0.5 : 0;
+    const cz = bbox ? (bbox.min.z + bbox.max.z) * 0.5 : 0;
+    const frontZ = bbox ? bbox.max.z + offset : offset;
+    const topY = bbox ? bbox.max.y + offset : offset;
+
+    const plane = new THREE.Mesh(new THREE.PlaneGeometry(width, height), mat);
+    if (name) plane.name = name;
+    if (face === 'top') {
+      plane.rotation.x = -Math.PI / 2;
+      plane.position.set(cx, topY, cz);
+    } else {
+      plane.position.set(cx, cy, frontZ);
+    }
+    target.add(plane);
+    return plane;
+  }
+
+  private setupRetroScreens(root: THREE.Object3D): void {
+    // The model's curved glass carries both the canvas texture and the input UVs.
+    const crtScreen = root.getObjectByName('crt_screen');
+    if (crtScreen instanceof THREE.Mesh) {
+      const uv = crtScreen.geometry.getAttribute('uv');
+      // glTF stores V from the top edge. Canvas textures and the display's hit tests use V from the bottom.
+      for (let i = 0; i < uv.count; i++) {
+        uv.setY(i, 1 - uv.getY(i));
+      }
+      uv.needsUpdate = true;
+
+      this.crtScreenMat = new THREE.MeshPhysicalMaterial({
+        map: this.crtDisplay.texture,
+        emissiveMap: this.crtDisplay.texture,
+        emissive: new THREE.Color(0xffffff),
+        emissiveIntensity: 0.92,
+        roughness: 0.24,
+        specularIntensity: 0.45,
+      });
+      crtScreen.material = this.crtScreenMat;
+      this.crtDisplaySurface = crtScreen;
+    }
+
+    // 2. 小电视正面像素画面
+    const miniScreen = root.getObjectByName('mini_tv_screen') as THREE.Mesh | undefined;
+    if (miniScreen) {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 192;
+      const ctx = c.getContext('2d')!;
+      ctx.fillStyle = '#4e9be6';
+      ctx.fillRect(0, 0, 256, 128);
+      ctx.fillStyle = '#53a645';
+      ctx.fillRect(0, 128, 256, 64);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(36, 28, 42, 16);
+      ctx.fillRect(156, 40, 54, 14);
+      ctx.fillStyle = '#d9483b';
+      ctx.fillRect(114, 108, 16, 24);
+      ctx.fillStyle = '#f2c9a0';
+      ctx.fillRect(116, 94, 12, 14);
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const mat = new THREE.MeshStandardMaterial({
+        map: tex,
+        emissiveMap: tex,
+        emissive: new THREE.Color(0xffffff),
+        emissiveIntensity: 0.68,
+        roughness: 0.18,
+      });
+      this.attachOverlayPlane(miniScreen, 0.138, 0.112, mat, 'front', 0.0075);
+    }
+
+    // 3. 简历档案袋上的「简历」标签
+    const resumeLabel = root.getObjectByName('resume_label') as THREE.Mesh | undefined;
+    if (resumeLabel) {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 112;
+      const ctx = c.getContext('2d')!;
+      ctx.fillStyle = '#f2ecdf';
+      ctx.fillRect(0, 0, 256, 112);
+      ctx.fillStyle = '#2d241b';
+      ctx.font = '600 50px "PingFang SC", "Hiragino Sans GB", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('简 历', 128, 58);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.82 });
+      this.attachOverlayPlane(resumeLabel, 0.084, 0.035, mat, 'top', 0.0018);
+    }
+
+    // 4. CD 机数字显示屏（书架 CD 音响）
+    const cdGlow = (root.getObjectByName('cd_display_glow') ?? root.getObjectByName('shelf_cd_lcd_glow')) as
+      | THREE.Mesh
+      | undefined;
+    if (cdGlow && cdGlow.name === 'cd_display_glow') {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 64;
+      const ctx = c.getContext('2d')!;
+      ctx.fillStyle = '#15120d';
+      ctx.fillRect(0, 0, 256, 64);
+      ctx.fillStyle = '#ff9c2a';
+      ctx.font = 'bold 34px monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('▶ 01  00:24', 128, 34);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const mat = new THREE.MeshStandardMaterial({
+        map: tex,
+        emissiveMap: tex,
+        emissive: new THREE.Color(0xff9c2a),
+        emissiveIntensity: 1.35,
+        roughness: 0.2,
+      });
+      this.attachOverlayPlane(cdGlow, 0.086, 0.0155, mat, 'front', 0.003);
+    }
+
+    // 5. 计算器 LCD 屏显示 128.5
+    const calcLcd = root.getObjectByName('calculator_lcd') as THREE.Mesh | undefined;
+    if (calcLcd) {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 80;
+      const ctx = c.getContext('2d')!;
+      ctx.fillStyle = '#8b967f';
+      ctx.fillRect(0, 0, 256, 80);
+      ctx.fillStyle = '#1d241a';
+      ctx.font = 'bold 52px monospace';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('128.5', 238, 44);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.25 });
+      this.attachOverlayPlane(calcLcd, 0.112, 0.034, mat, 'top', 0.0028);
+    }
+  }
+
+  private applyPowerVisuals(): void {
+    this.crtDisplay.setPower(this.powerOn);
+    if (this.crtScreenMat) {
+      this.crtScreenMat.emissiveIntensity = this.powerOn ? 0.92 : 0.02;
+    }
+    if (this.crtPowerLedMat) {
+      this.crtPowerLedMat.emissiveIntensity = this.powerOn ? 6.0 : 0.06;
+    }
+  }
+
+  public isPowerOn(): boolean {
+    return this.powerOn;
+  }
+
+  public togglePower(): boolean {
+    this.powerOn = !this.powerOn;
+    this.applyPowerVisuals();
+    this.callbacks.onPowerChange?.(this.powerOn);
+    return this.powerOn;
+  }
+
+  public selectProjectTape(projectId: string): void {
+    if (!this.powerOn) {
+      this.powerOn = true;
+      this.applyPowerVisuals();
+      this.callbacks.onPowerChange?.(true);
+    }
+    if (this.cameraRig.getMode() !== 'desk') {
+      this.cameraRig.returnToDesk();
+    }
+    this.tapeDeck.selectProject(projectId);
+  }
+
+  public ejectProjectTape(): void {
+    if (this.cameraRig.getMode() === 'monitor') {
+      this.cameraRig.returnToDesk();
+    }
+    this.tapeDeck.eject();
+  }
+
+  public getActiveProject(): ProjectItem | null {
+    return this.tapeDeck.getActiveProject();
+  }
+
+  public getCameraMode(): CameraMode {
+    return this.cameraRig.getMode();
+  }
+
+  public goToMonitor(): void {
+    this.cameraRig.goToMonitor();
+  }
+
+  public returnToDesk(): void {
+    this.cameraRig.returnToDesk();
+  }
+
+  public goToWindow(): void {
+    this.cameraRig.goToWindow();
+  }
+
+  public stepCrtPage(delta: number): void {
+    this.crtDisplay.stepPage(delta);
+  }
+
+  public scrollCrtBy(deltaY: number): void {
+    this.crtDisplay.scrollBy(deltaY);
+  }
+
+  private bindEvents(): void {
+    window.addEventListener('resize', this.handleResize);
+    this.canvas.addEventListener('pointermove', this.handlePointerMove);
+    this.canvas.addEventListener('pointerdown', this.handlePointerDown);
+    window.addEventListener('pointerup', this.handlePointerUp);
+    this.canvas.addEventListener('wheel', this.handleWheel, { passive: false });
+  }
+
+  private handleResize = (): void => {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.renderer.setSize(w, h);
+    this.composer.setSize(w, h);
+    this.bloomPass.setSize(w, h);
+    this.cameraRig.setAspect(w / h);
+  };
+
+  private handleWheel = (e: WheelEvent): void => {
+    const mode = this.cameraRig.getMode();
+    if (mode === 'monitor') {
+      e.preventDefault();
+      this.crtDisplay.scrollBy(e.deltaY * 1.15);
+      return;
+    }
+
+    if (mode === 'desk') {
+      // 如果已有项目插在电脑内且鼠标正好指在 3D 显示器屏幕上，滚轮优先滚动屏幕内容；其余区域滚轮缩放相机距离
+      if (this.crtDisplaySurface && this.tapeDeck.getPhase() === 'loaded') {
+        this.raycaster.setFromCamera(this.pointer, this.cameraRig.camera);
+        const hits = this.raycaster.intersectObject(this.crtDisplaySurface, false);
+        if (hits.length > 0) {
+          e.preventDefault();
+          this.crtDisplay.scrollBy(e.deltaY * 1.15);
+          return;
+        }
+      }
+      e.preventDefault();
+      this.cameraRig.zoomDeskBy(e.deltaY);
+    }
+  };
+
+  private handlePointerMove = (e: PointerEvent): void => {
+    const rect = this.canvas.getBoundingClientRect();
+    const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    const ny = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    this.pointer.set(nx, ny);
+    this.cameraRig.setPointerNormalized(nx, ny);
+
+    const mode = this.cameraRig.getMode();
+    if (mode === 'window') {
+      this.cameraRig.moveWindowDrag(e.clientX, e.clientY);
+      this.canvas.style.cursor = 'grab';
+      this.clearHover(e.clientX, e.clientY);
+      return;
+    }
+
+    if (mode === 'monitor') {
+      if (this.isDraggingCrtScroll) {
+        const dy = this.lastTouchY - e.clientY;
+        this.lastTouchY = e.clientY;
+        this.crtDisplay.scrollBy(dy * 2.2);
+        return;
+      }
+
+      this.raycaster.setFromCamera(this.pointer, this.cameraRig.camera);
+
+      // 1. 检测 3D 显示器画面 UV 悬停
+      if (this.crtDisplaySurface) {
+        const screenHits = this.raycaster.intersectObject(this.crtDisplaySurface, false);
+        if (screenHits[0]?.uv) {
+          const state = this.crtDisplay.setPointerUv(screenHits[0].uv);
+          this.canvas.style.cursor = state.cursor;
+          this.clearHover(e.clientX, e.clientY);
+          return;
+        }
+      }
+      this.crtDisplay.setPointerUv(null);
+
+      // 2. 在特写模式下依然允许点击实体电源键！
+      if (this.crtPowerBtnMesh) {
+        const powerHits = this.raycaster.intersectObject(this.crtPowerBtnMesh, false);
+        if (powerHits.length > 0) {
+          const meta = INTERACTIVE_META.crt_power_btn;
+          this.hoveredMeta = meta;
+          this.canvas.style.cursor = 'pointer';
+          this.callbacks.onHoverChange?.(meta, e.clientX, e.clientY);
+          return;
+        }
+      }
+
+      this.canvas.style.cursor = 'default';
+      this.clearHover(e.clientX, e.clientY);
+      return;
+    }
+
+    // 桌面主视角：支持按住拖拽微调视角（带安全范围限制）
+    if (this.cameraRig.isDeskDragging()) {
+      this.cameraRig.moveDeskDrag(e.clientX, e.clientY);
+      this.canvas.style.cursor = 'grabbing';
+      this.clearHover(e.clientX, e.clientY);
+      return;
+    }
+
+    this.crtDisplay.setPointerUv(null);
+    this.raycaster.setFromCamera(this.pointer, this.cameraRig.camera);
+    const hits = this.raycaster.intersectObjects(this.interactiveObjects, false);
+    const hit = hits[0]?.object;
+    const hitKey =
+      hit?.name.startsWith('lamp_head_') || hit?.name === 'lamp_bulb' ? 'lamp_head' : hit?.name;
+    const meta = hitKey ? INTERACTIVE_META[hitKey] ?? null : null;
+
+    this.hoveredMeta = meta;
+    this.tapeDeck.setHoveredProject(meta?.action === 'tape' ? meta.projectId ?? null : null);
+    this.canvas.style.cursor = meta ? 'pointer' : 'grab';
+    this.callbacks.onHoverChange?.(meta, e.clientX, e.clientY);
+  };
+
+  private clearHover(x: number, y: number): void {
+    this.tapeDeck.setHoveredProject(null);
+    if (this.hoveredMeta) {
+      this.hoveredMeta = null;
+      this.callbacks.onHoverChange?.(null, x, y);
+    }
+  }
+
+  private handlePointerDown = (e: PointerEvent): void => {
+    this.pointerDownPos = { x: e.clientX, y: e.clientY };
+    const mode = this.cameraRig.getMode();
+    if (mode === 'window') {
+      this.cameraRig.beginWindowDrag(e.clientX, e.clientY);
+      this.canvas.style.cursor = 'grabbing';
+    } else if (mode === 'desk') {
+      this.cameraRig.beginDeskDrag(e.clientX, e.clientY);
+    } else if (mode === 'monitor') {
+      this.isDraggingCrtScroll = true;
+      this.lastTouchY = e.clientY;
+    }
+  };
+
+  private handlePointerUp = (e: PointerEvent): void => {
+    const mode = this.cameraRig.getMode();
+    if (mode === 'window') {
+      this.cameraRig.endWindowDrag();
+      this.canvas.style.cursor = 'grab';
+      return;
+    }
+
+    if (mode === 'desk') {
+      this.cameraRig.endDeskDrag();
+    }
+
+    const dist = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
+
+    if (mode === 'monitor') {
+      this.isDraggingCrtScroll = false;
+      if (dist > 6) return;
+
+      this.raycaster.setFromCamera(this.pointer, this.cameraRig.camera);
+
+      // 优先命中 3D 显示器屏幕内部的按钮或图片
+      if (this.crtDisplaySurface) {
+        const screenHits = this.raycaster.intersectObject(this.crtDisplaySurface, false);
+        if (screenHits[0]?.uv) {
+          this.crtDisplay.handleClickAtUv(screenHits[0].uv);
+          return;
+        }
+      }
+
+      // 命中实体 Power 键
+      if (this.crtPowerBtnMesh) {
+        const powerHits = this.raycaster.intersectObject(this.crtPowerBtnMesh, false);
+        if (powerHits.length > 0) {
+          this.togglePower();
+          return;
+        }
+      }
+      return;
+    }
+
+    if (dist > 6) return;
+
+    this.raycaster.setFromCamera(this.pointer, this.cameraRig.camera);
+    const hits = this.raycaster.intersectObjects(this.interactiveObjects, false);
+    const hit = hits[0]?.object;
+    if (!hit) return;
+
+    const hitKey =
+      hit.name.startsWith('lamp_head_') || hit.name === 'lamp_bulb' ? 'lamp_head' : hit.name;
+    const meta = INTERACTIVE_META[hitKey];
+    if (!meta) return;
+
+    if (meta.action === 'window') {
+      this.clearHover(e.clientX, e.clientY);
+      this.cameraRig.goToWindow();
+    } else if (meta.action === 'lamp') {
+      const on = this.lighting.toggleLamp();
+      this.callbacks.onLampToggle?.(on);
+    } else if (meta.action === 'floor_lamp') {
+      this.lighting.toggleFloorLamp();
+    } else if (meta.action === 'power') {
+      this.togglePower();
+    } else if (meta.action === 'computer') {
+      this.clearHover(e.clientX, e.clientY);
+      this.goToMonitor();
+    } else if (meta.action === 'tape' && meta.projectId) {
+      this.clearHover(e.clientX, e.clientY);
+      this.selectProjectTape(meta.projectId);
+    }
+  };
+
+  private animate = (): void => {
+    this.animId = requestAnimationFrame(this.animate);
+    const dt = Math.min(0.05, this.clock.getDelta());
+    const elapsed = this.clock.elapsedTime;
+
+    this.cameraRig.update(dt);
+    this.windowView.update(elapsed);
+    this.lighting.update(elapsed);
+    this.tapeDeck.update(dt);
+    this.crtDisplay.update(dt, elapsed);
+
+    this.composer.render();
+  };
+
+  public dispose(): void {
+    cancelAnimationFrame(this.animId);
+    window.removeEventListener('resize', this.handleResize);
+    this.canvas.removeEventListener('pointermove', this.handlePointerMove);
+    this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
+    window.removeEventListener('pointerup', this.handlePointerUp);
+    this.canvas.removeEventListener('wheel', this.handleWheel);
+    this.renderer.dispose();
+  }
+}

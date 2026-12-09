@@ -1,0 +1,113 @@
+import './style.css';
+import { DeskExperience } from './scene/DeskExperience';
+import { ProjectReader } from './ui/ProjectReader';
+
+const canvas = document.getElementById('scene-canvas') as HTMLCanvasElement;
+const loadingOverlay = document.getElementById('loading-overlay') as HTMLDivElement;
+const loadingStatus = document.getElementById('loading-status') as HTMLParagraphElement;
+const loadingBar = document.getElementById('loading-bar') as HTMLDivElement;
+const hoverTooltip = document.getElementById('hover-tooltip') as HTMLDivElement;
+const onboardingHint = document.getElementById('onboarding-hint') as HTMLDivElement;
+const dismissHintBtn = document.getElementById('dismiss-hint') as HTMLButtonElement;
+const returnDeskBtn = document.getElementById('return-desk-btn') as HTMLButtonElement;
+const windowHint = document.getElementById('window-hint') as HTMLDivElement;
+
+const reader = new ProjectReader({
+  onSelectTape(projectId) {
+    experience.selectProjectTape(projectId);
+  },
+});
+
+const experience = new DeskExperience(canvas, {
+  onLoadProgress(ratio, message) {
+    loadingBar.style.width = `${Math.round(ratio * 100)}%`;
+    loadingStatus.textContent = message;
+  },
+  onReady() {
+    setTimeout(() => {
+      loadingOverlay.classList.add('is-hidden');
+      reader.openProjectFromHash();
+    }, 220);
+  },
+  onHoverChange(meta, x, y) {
+    if (!meta) {
+      hoverTooltip.hidden = true;
+      return;
+    }
+    hoverTooltip.textContent = meta.label;
+    hoverTooltip.style.left = `${x}px`;
+    hoverTooltip.style.top = `${y}px`;
+    hoverTooltip.hidden = false;
+  },
+  onModeChange(mode) {
+    const isCloseView = mode === 'window' || mode === 'monitor';
+    returnDeskBtn.hidden = !isCloseView;
+    windowHint.hidden = mode !== 'window';
+    if (mode !== 'desk') {
+      onboardingHint.hidden = true;
+    }
+  },
+  onProjectLoaded(project) {
+    reader.setActiveProject(project);
+  },
+  onProjectEjected() {
+    reader.setActiveProject(null);
+  },
+  onExpandProject(project) {
+    reader.openExpanded(project);
+  },
+  onZoomImage(src, caption) {
+    reader.openLightbox(src, caption);
+  },
+});
+
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (reader.handleEscape()) return;
+    if (experience.getCameraMode() !== 'desk') {
+      experience.returnToDesk();
+    }
+    return;
+  }
+
+  if (experience.getCameraMode() === 'monitor' && !reader.hasOpenModal()) {
+    if (e.key === 'ArrowLeft') {
+      experience.stepCrtPage(-1);
+    } else if (e.key === 'ArrowRight') {
+      experience.stepCrtPage(1);
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      experience.scrollCrtBy(180);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      experience.scrollCrtBy(-180);
+    }
+  }
+});
+
+dismissHintBtn.addEventListener('click', () => {
+  onboardingHint.hidden = true;
+});
+
+returnDeskBtn.addEventListener('click', () => {
+  experience.returnToDesk();
+});
+
+document.querySelectorAll<HTMLButtonElement>('[data-action]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const action = btn.dataset.action;
+    if (action === 'projects') {
+      reader.openProjectsList();
+      return;
+    }
+    const labelMap: Record<string, string> = {
+      resume: '「简历」A4 档案袋与轻量阅读版将在阶段三接入',
+      contact: '「联系」选邮票写信将在阶段三接入',
+    };
+    if (action && labelMap[action]) {
+      onboardingHint.hidden = false;
+      const span = onboardingHint.querySelector('span');
+      if (span) span.textContent = labelMap[action];
+    }
+  });
+});

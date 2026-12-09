@@ -1,0 +1,20 @@
+# 依赖与构建产物（可用 bun install / bun run build 复现）
+node_modules/
+dist/
+
+# Blender 自动备份文件
+*.blend1
+*.blend2
+
+# Python 缓存
+__pycache__/
+*.pyc
+
+# 系统与编辑器
+.DS_Store
+*.swp
+.vscode/
+.idea/
+
+# 本地临时文件
+*.log

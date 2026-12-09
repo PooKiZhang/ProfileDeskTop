@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>三楼窗前的书桌 · 个人作品集</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="scene-canvas" aria-label="三楼窗前的书桌 3D 互动场景"></canvas>
+
+      <!-- 首屏载入遮罩 -->
+      <div id="loading-overlay" class="loading-overlay" role="status" aria-live="polite">
+        <div class="loading-card">
+          <p class="loading-title">三楼窗前的书桌</p>
+          <p class="loading-sub" id="loading-status">正在布置书桌与午后光线…</p>
+          <div class="loading-bar-track">
+            <div class="loading-bar-fill" id="loading-bar"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 顶部极简常驻直达入口 -->
+      <header class="top-nav" aria-label="快速入口">
+        <div class="brand-mark">三楼窗前的书桌</div>
+        <nav class="quick-links">
+          <button type="button" class="nav-pill" data-action="projects">作品</button>
+          <button type="button" class="nav-pill" data-action="resume">简历</button>
+          <button type="button" class="nav-pill" data-action="contact">联系</button>
+        </nav>
+      </header>
+
+      <!-- 悬浮物件提示气泡 -->
+      <div id="hover-tooltip" class="hover-tooltip" hidden></div>
+
+      <!-- 展开阅读全宽网页面板（从 3D 显示器内点「展开全屏」或直达链接打开） -->
+      <div id="expanded-reader-modal" class="modal-backdrop" role="dialog" aria-modal="true" hidden>
+        <div class="expanded-sheet">
+          <header class="expanded-header">
+            <div>
+              <h2 id="expanded-title">项目标题</h2>
+              <p id="expanded-meta" class="expanded-meta"></p>
+            </div>
+            <div class="expanded-header-actions">
+              <button type="button" id="expanded-copy-link-btn" class="btn-secondary">复制分享链接</button>
+              <button type="button" id="expanded-close-btn" class="btn-primary">关闭 Esc</button>
+            </div>
+          </header>
+          <div id="expanded-body" class="expanded-body"></div>
+        </div>
+      </div>
+
+      <!-- 顶部「作品」文字直达列表抽屉 -->
+      <div id="projects-list-drawer" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="作品列表" hidden>
+        <div class="projects-drawer-card">
+          <header class="drawer-header">
+            <div>
+              <h2>作品带列表</h2>
+              <p>选择一盘插入电脑查看，或直接展开网页版阅读</p>
+            </div>
+            <button type="button" id="projects-list-close" class="btn-secondary">关闭 Esc</button>
+          </header>
+          <div id="projects-list-container" class="projects-list-container"></div>
+        </div>
+      </div>
+
+      <!-- 图片高清放大灯箱 -->
+      <div id="image-lightbox" class="lightbox-backdrop" role="dialog" aria-modal="true" hidden>
+        <button type="button" id="lightbox-close" class="lightbox-close">关闭 Esc</button>
+        <div class="lightbox-scroll">
+          <img id="lightbox-img" alt="放大图片" />
+          <p id="lightbox-caption" class="lightbox-caption"></p>
+        </div>
+      </div>
+
+      <!-- 底部操作提示与返回按钮 -->
+      <div class="bottom-bar">
+        <div id="onboarding-hint" class="hint-chip">
+          <span>选择一盘左侧作品带，插入电脑查看项目</span>
+          <button type="button" id="dismiss-hint" class="hint-close" aria-label="关闭提示">×</button>
+        </div>
+
+        <button type="button" id="return-desk-btn" class="return-btn" hidden>
+          ← 返回桌面 <kbd>Esc</kbd>
+        </button>
+      </div>
+
+      <!-- 窗前视角微提示 -->
+      <div id="window-hint" class="window-hint" hidden>
+        拖动画面可小幅左右环顾与俯瞰花田
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
