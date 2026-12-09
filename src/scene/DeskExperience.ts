@@ -127,7 +127,13 @@ export class DeskExperience {
       onEjectTape: () => this.ejectProjectTape(),
       onExpandProject: (project) => this.callbacks.onExpandProject?.(project),
       onZoomImage: (src, caption) => this.callbacks.onZoomImage?.(src, caption),
+      onOpenExternal: (url) => window.open(url, '_blank', 'noopener'),
     });
+
+    // ?debug 时把屏内渲染器挂到 window，方便本地验收（不影响线上）
+    if (new URLSearchParams(window.location.search).has('debug')) {
+      (window as unknown as Record<string, unknown>).__crt = this.crtDisplay;
+    }
 
     this.tapeDeck = new FloppyDeckController({
       onPhaseChange: (phase, project) => {
