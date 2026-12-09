@@ -24,6 +24,11 @@ export const INTERACTIVE_META: Record<string, InteractiveTargetMeta> = {
     label: '靠近看看这台老 Mac',
     action: 'computer',
   },
+  calculator_body: {
+    id: 'calculator_body',
+    label: '拿起来算点东西',
+    action: 'calculator',
+  },
   decor_pen_holder: {
     id: 'decor_pen_holder',
     label: '碰一下笔筒',

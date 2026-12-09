@@ -6,6 +6,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { BokehPass } from 'three/examples/jsm/postprocessing/BokehPass.js';
 import { INTERACTIVE_META, type InteractiveTargetMeta } from '../config/siteConfig';
 import { detectQuality, type QualitySettings } from '../config/quality';
 import { type ProjectItem } from '../config/projects';
@@ -17,6 +18,7 @@ import { CrtDisplayRenderer } from './CrtDisplayRenderer';
 import { addDeskBooks, addPenHolder, type PenHolder } from './DeskDecor';
 import { buildMacClassic, type MacClassicParts } from './MacClassicModel';
 import { KeycapRig } from './KeycapRig';
+import { Calculator } from './Calculator';
 
 export interface DeskCallbacks {
   onLoadProgress?: (ratio: number, message: string) => void;
@@ -42,6 +44,11 @@ export class DeskExperience {
   private penHolder: PenHolder | null = null;
   private macClassic: MacClassicParts | null = null;
   private keycapRig: KeycapRig | null = null;
+  private calculator: Calculator | null = null;
+  private bokehPass: BokehPass | null = null;
+  private calcFocused = false;
+  /** 计算器飞到镜头前时补的一盏柔和补光，否则逆光下机身发灰 */
+  private calcFillLight: THREE.PointLight | null = null;
   private readonly scene: THREE.Scene;
   private readonly cameraRig: CameraRig;
   private readonly windowView: WindowView;
@@ -103,6 +110,18 @@ export class DeskExperience {
     this.composer = new EffectComposer(this.renderer);
     this.composer.setPixelRatio(Math.min(window.devicePixelRatio, quality.pixelRatioCap));
     this.composer.addPass(new RenderPass(this.scene, this.cameraRig.camera));
+    // 计算器特写用的景深：平时关闭，点开计算器才开，避免全程多一遍深度渲染
+    if (quality.bloom) {
+      this.bokehPass = new BokehPass(this.scene, this.cameraRig.camera, {
+        focus: 0.3,
+        aperture: 0.0045,
+        maxblur: 0.009,
+      });
+      this.bokehPass.enabled = false;
+      this.composer.addPass(this.bokehPass);
+    } else {
+      this.bokehPass = null;
+    }
     // 泛光只在完整画质档开启：它是全屏模糊，移动端最贵的一笔开销
     if (quality.bloom) {
       this.bloomPass = new UnrealBloomPass(
@@ -122,6 +141,10 @@ export class DeskExperience {
 
     this.lighting = new LightingController(this.scene);
 
+    this.calcFillLight = new THREE.PointLight(0xfff1dc, 0, 2.2, 2);
+    this.calcFillLight.visible = false;
+    this.scene.add(this.calcFillLight);
+
     this.crtDisplay = new CrtDisplayRenderer({
       onSelectTape: (projectId) => this.selectProjectTape(projectId),
       onEjectTape: () => this.ejectProjectTape(),
@@ -133,6 +156,18 @@ export class DeskExperience {
     // ?debug 时把屏内渲染器挂到 window，方便本地验收（不影响线上）
     if (new URLSearchParams(window.location.search).has('debug')) {
       (window as unknown as Record<string, unknown>).__crt = this.crtDisplay;
+      (window as unknown as Record<string, unknown>).__desk = this;
+      (window as unknown as Record<string, unknown>).__calcLog = [];
+      // 把某个键投影成屏幕坐标，验收脚本据此做真实鼠标点击
+      (window as unknown as Record<string, unknown>).__calcKeyPos = (id: string) => {
+        const btn = this.calculator?.buttons.find((b) => b.id === id);
+        if (!btn) return null;
+        const v = new THREE.Vector3();
+        btn.mesh.getWorldPosition(v);
+        v.project(this.cameraRig.camera);
+        const rect = this.canvas.getBoundingClientRect();
+        return [Math.round((v.x * 0.5 + 0.5) * rect.width), Math.round((-v.y * 0.5 + 0.5) * rect.height)];
+      };
     }
 
     this.tapeDeck = new FloppyDeckController({
@@ -251,6 +286,26 @@ export class DeskExperience {
         this.penHolder = addPenHolder(this.scene, root, { shadows: this.quality.shadows });
         if (this.penHolder) this.interactiveObjects.push(this.penHolder.hit);
         this.keycapRig = new KeycapRig(root, { shadows: this.quality.shadows });
+
+        // 桌面上摆一台计算器：随手压在左边那本笔记本上，位置跟着笔记本包围盒走
+        const notebook = root.getObjectByName('notebook_cover_base');
+        const deskTopBox = root.getObjectByName('desk_top');
+        const anchorBox = notebook ? new THREE.Box3().setFromObject(notebook) : null;
+        if (anchorBox || deskTopBox) {
+          const deskBox2 = deskTopBox ? new THREE.Box3().setFromObject(deskTopBox) : null;
+          const cx = deskBox2 ? deskBox2.max.x - 0.56 : -0.4;
+          const cz = deskBox2 ? deskBox2.max.z - 0.26 : -0.66;
+          const topY = deskBox2 ? deskBox2.max.y : 0.768;
+          void anchorBox;
+          this.calculator = new Calculator(this.scene, {
+            x: cx,
+            z: cz,
+            deskY: topY,
+            rotationY: 0.24,
+            shadows: this.quality.shadows,
+          });
+          this.interactiveObjects.push(this.calculator.hit);
+        }
         this.setupRetroScreens(root);
 
         this.crtPowerBtnMesh = root.getObjectByName('crt_power_btn') ?? null;
@@ -481,7 +536,65 @@ export class DeskExperience {
   }
 
   public returnToDesk(): void {
+    if (this.calcFocused) {
+      this.exitCalculator();
+      return;
+    }
     this.cameraRig.returnToDesk();
+  }
+
+  public isCalculatorFocused(): boolean {
+    return this.calcFocused;
+  }
+
+  /** 点桌上的计算器：机身飞到镜头前，相机推到特写，背景开景深虚化 */
+  public focusCalculator(): void {
+    if (!this.calculator || this.calcFocused) return;
+    const cam = this.cameraRig.camera;
+    const forward = new THREE.Vector3();
+    cam.getWorldDirection(forward);
+
+    // 焦点固定取相机正前方 0.62m，再让相机推到 0.30m 处，无论用户从哪个角度环视都成立
+    const anchor = cam.position.clone().addScaledVector(forward, 0.62);
+    anchor.y = THREE.MathUtils.clamp(anchor.y, 1.02, 1.3);
+    const camTarget = anchor.clone().addScaledVector(forward, -0.345);
+
+    this.calcFocused = true;
+    this.calculator.focusOn(anchor, camTarget, 0.66);
+    this.cameraRig.goToCalculator(camTarget, anchor, 34, 0.86);
+
+    if (this.calcFillLight) {
+      this.calcFillLight.position.copy(camTarget).add(new THREE.Vector3(0.16, 0.2, 0.26));
+      this.calcFillLight.intensity = 1.5;
+      this.calcFillLight.visible = true;
+    }
+
+    if (this.bokehPass) {
+      this.bokehPass.enabled = true;
+      this.bokehPass.materialBokeh.uniforms['focus'].value = 0.345;
+      this.bokehPass.materialBokeh.uniforms['aperture'].value = 0.008;
+    }
+    this.clearHover(window.innerWidth / 2, window.innerHeight / 2);
+  }
+
+  /** 点背景 / Esc：计算器飞回桌面，景深关掉 */
+  public exitCalculator(): void {
+    if (!this.calcFocused) return;
+    this.calcFocused = false;
+    this.calculator?.setHovered(null);
+    this.calculator?.flyHome(0.7);
+    if (this.bokehPass) this.bokehPass.enabled = false;
+    if (this.calcFillLight) {
+      this.calcFillLight.visible = false;
+      this.calcFillLight.intensity = 0;
+    }
+    this.cameraRig.returnToDesk();
+  }
+
+  private pickCalculatorButton(): string | null {
+    if (!this.calculator) return null;
+    this.raycaster.setFromCamera(this.pointer, this.cameraRig.camera);
+    return this.calculator.resolvePress(this.raycaster).buttonId;
   }
 
   public goToWindow(): void {
@@ -514,6 +627,10 @@ export class DeskExperience {
   };
 
   private handleWheel = (e: WheelEvent): void => {
+    if (this.calcFocused) {
+      e.preventDefault();
+      return;
+    }
     const mode = this.cameraRig.getMode();
     if (mode === 'monitor') {
       e.preventDefault();
@@ -545,6 +662,15 @@ export class DeskExperience {
     this.cameraRig.setPointerNormalized(nx, ny);
 
     const mode = this.cameraRig.getMode();
+
+    if (this.calcFocused) {
+      const buttonId = this.pickCalculatorButton();
+      this.calculator?.setHovered(buttonId);
+      this.canvas.style.cursor = buttonId ? 'pointer' : 'default';
+      this.clearHover(e.clientX, e.clientY);
+      return;
+    }
+
     if (mode === 'window') {
       this.cameraRig.moveWindowDrag(e.clientX, e.clientY);
       this.canvas.style.cursor = 'grab';
@@ -623,6 +749,7 @@ export class DeskExperience {
 
   private handlePointerDown = (e: PointerEvent): void => {
     this.pointerDownPos = { x: e.clientX, y: e.clientY };
+    if (this.calcFocused) return;
     const mode = this.cameraRig.getMode();
     if (mode === 'window') {
       this.cameraRig.beginWindowDrag(e.clientX, e.clientY);
@@ -637,6 +764,21 @@ export class DeskExperience {
 
   private handlePointerUp = (e: PointerEvent): void => {
     const mode = this.cameraRig.getMode();
+
+    if (this.calcFocused) {
+      const dist = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
+      if (dist > 6) return;
+      this.raycaster.setFromCamera(this.pointer, this.cameraRig.camera);
+      const hit = this.calculator?.resolvePress(this.raycaster);
+      if (hit?.buttonId && this.calculator) {
+        this.calculator.press(hit.buttonId, this.clock.elapsedTime);
+        return;
+      }
+      // 点在机身上（比如屏幕区域）不销毁焦点，只有点背景才飞回桌面
+      if (hit?.onBody) return;
+      this.exitCalculator();
+      return;
+    }
     if (mode === 'window') {
       this.cameraRig.endWindowDrag();
       this.canvas.style.cursor = 'grab';
@@ -700,6 +842,9 @@ export class DeskExperience {
     } else if (meta.action === 'computer') {
       this.clearHover(e.clientX, e.clientY);
       this.goToMonitor();
+    } else if (meta.action === 'calculator') {
+      this.clearHover(e.clientX, e.clientY);
+      this.focusCalculator();
     } else if (meta.action === 'penholder') {
       this.penHolder?.shake();
     } else if (meta.action === 'tape' && meta.projectId) {
@@ -720,6 +865,7 @@ export class DeskExperience {
     this.keycapRig?.update(dt);
     this.penHolder?.update(dt);
     this.crtDisplay.update(dt, elapsed);
+    this.calculator?.update(dt, elapsed);
 
     this.composer.render();
   };
@@ -732,6 +878,8 @@ export class DeskExperience {
     this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
     window.removeEventListener('pointerup', this.handlePointerUp);
     this.canvas.removeEventListener('wheel', this.handleWheel);
+    this.calculator?.dispose();
+    this.calculator = null;
     this.keycapRig?.dispose();
     this.penHolder?.dispose();
     this.penHolder?.group.removeFromParent();

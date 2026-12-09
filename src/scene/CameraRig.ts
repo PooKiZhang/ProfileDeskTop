@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { SITE_CONFIG } from '../config/siteConfig';
 
-export type CameraMode = 'desk' | 'window' | 'monitor';
+export type CameraMode = 'desk' | 'window' | 'monitor' | 'calculator';
 
 interface OrbitLimits {
   minDist: number;
@@ -23,6 +23,8 @@ export class CameraRig {
   private readonly monitorTarget = new THREE.Vector3(...SITE_CONFIG.camera.monitorTarget);
   private readonly windowPos = new THREE.Vector3(...SITE_CONFIG.camera.windowPosition);
   private readonly windowTarget = new THREE.Vector3(...SITE_CONFIG.camera.windowTarget);
+  private readonly calcPos = new THREE.Vector3();
+  private readonly calcTarget = new THREE.Vector3();
 
   private currentPos = new THREE.Vector3().copy(this.deskPos);
   private currentTarget = new THREE.Vector3().copy(this.deskTarget);
@@ -289,6 +291,19 @@ export class CameraRig {
     this.onModeChange?.('window');
   }
 
+  /** 计算器特写：机位由调用方按计算器的世界坐标算好传进来 */
+  public goToCalculator(pos: THREE.Vector3, target: THREE.Vector3, fov: number, duration = 0.8): void {
+    if (this.mode === 'calculator') return;
+    this.mode = 'calculator';
+    this.isDraggingDesk = false;
+    this.isDraggingWindow = false;
+    this.useWindowArc = false;
+    this.calcPos.copy(pos);
+    this.calcTarget.copy(target);
+    this.startTransition(pos, target, fov, duration);
+    this.onModeChange?.('calculator');
+  }
+
   public goToMonitor(): void {
     if (this.mode === 'monitor') return;
     this.mode = 'monitor';
@@ -383,6 +398,9 @@ export class CameraRig {
     } else if (this.mode === 'monitor') {
       this.currentPos.lerp(this.monitorPos, Math.min(1, dt * 7));
       this.currentTarget.lerp(this.monitorTarget, Math.min(1, dt * 7));
+    } else if (this.mode === 'calculator') {
+      this.currentPos.lerp(this.calcPos, Math.min(1, dt * 7));
+      this.currentTarget.lerp(this.calcTarget, Math.min(1, dt * 7));
     } else if (this.mode === 'window') {
       this.currentPos.lerp(this.windowPos, Math.min(1, dt * 6));
       const radius = 2.4;

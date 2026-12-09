@@ -49,7 +49,7 @@ const experience = new DeskExperience(canvas, {
     hoverTooltip.hidden = false;
   },
   onModeChange(mode) {
-    const isCloseView = mode === 'window' || mode === 'monitor';
+    const isCloseView = mode === 'window' || mode === 'monitor' || mode === 'calculator';
     returnDeskBtn.hidden = !isCloseView;
     windowHint.hidden = mode !== 'window';
     if (mode !== 'desk') {
