@@ -20,6 +20,7 @@ import { buildMacClassic, type MacClassicParts } from './MacClassicModel';
 import { KeycapRig } from './KeycapRig';
 import { addRetroMouse, type RetroMouse } from './RetroMouse';
 import { addCassettePlayer, type CassettePlayer } from './CassettePlayer';
+import { addCassetteRack, type CassetteRack } from './CassetteRack';
 import { Calculator } from './Calculator';
 
 export interface DeskCallbacks {
@@ -48,6 +49,7 @@ export class DeskExperience {
   private keycapRig: KeycapRig | null = null;
   private retroMouse: RetroMouse | null = null;
   private cassettePlayer: CassettePlayer | null = null;
+  private cassetteRack: CassetteRack | null = null;
   private calculator: Calculator | null = null;
   private bokehPass: BokehPass | null = null;
   private calcFocused = false;
@@ -294,6 +296,12 @@ export class DeskExperience {
         this.cassettePlayer = addCassettePlayer(this.scene, root, {
           shadows: this.quality.shadows,
         });
+        // 磁带机旁边那只磁带盒：悬停摊开，点一盘就装进磁带机
+        if (this.cassettePlayer) {
+          this.cassetteRack = addCassetteRack(this.scene, root, this.cassettePlayer, {
+            shadows: this.quality.shadows,
+          });
+        }
 
         // 桌面上摆一台计算器：随手压在左边那本笔记本上，位置跟着笔记本包围盒走
         const notebook = root.getObjectByName('notebook_cover_base');
@@ -621,6 +629,7 @@ export class DeskExperience {
     window.addEventListener('resize', this.handleResize);
     this.canvas.addEventListener('pointermove', this.handlePointerMove);
     this.canvas.addEventListener('pointerdown', this.handlePointerDown);
+    this.canvas.addEventListener('pointerleave', this.handlePointerLeave);
     window.addEventListener('pointerup', this.handlePointerUp);
     this.canvas.addEventListener('wheel', this.handleWheel, { passive: false });
   }
@@ -670,6 +679,7 @@ export class DeskExperience {
     this.cameraRig.setPointerNormalized(nx, ny);
 
     const mode = this.cameraRig.getMode();
+    if (this.calcFocused || mode !== 'desk') this.cassetteRack?.setHover(false, null);
 
     if (this.calcFocused) {
       const buttonId = this.pickCalculatorButton();
@@ -741,10 +751,32 @@ export class DeskExperience {
       hit?.name.startsWith('lamp_head_') || hit?.name === 'lamp_bulb' ? 'lamp_head' : hit?.name;
     const meta = hitKey ? INTERACTIVE_META[hitKey] ?? null : null;
 
-    this.hoveredMeta = meta;
-    this.tapeDeck.setHoveredProject(meta?.action === 'tape' ? meta.projectId ?? null : null);
-    this.canvas.style.cursor = meta ? 'pointer' : 'grab';
-    this.callbacks.onHoverChange?.(meta, e.clientX, e.clientY);
+    if (meta) {
+      this.cassetteRack?.setHover(false, null);
+      this.hoveredMeta = meta;
+      this.tapeDeck.setHoveredProject(meta.action === 'tape' ? meta.projectId ?? null : null);
+      this.canvas.style.cursor = 'pointer';
+      this.callbacks.onHoverChange?.(meta, e.clientX, e.clientY);
+      return;
+    }
+
+    // 磁带盒：鼠标移上去，5 盘磁带升起来摊开；指到哪盘，哪盘往外探
+    const rackPick = this.cassetteRack?.pick(this.raycaster) ?? null;
+    this.cassetteRack?.setHover(rackPick?.over ?? false, rackPick?.index ?? null);
+    this.hoveredMeta = null;
+    this.tapeDeck.setHoveredProject(null);
+    if (rackPick?.over) {
+      const index = rackPick.index;
+      this.canvas.style.cursor = index !== null ? 'pointer' : 'grab';
+      this.callbacks.onHoverChange?.(
+        index !== null && this.cassetteRack ? this.cassetteRack.metaOf(index) : null,
+        e.clientX,
+        e.clientY
+      );
+      return;
+    }
+    this.canvas.style.cursor = 'grab';
+    this.callbacks.onHoverChange?.(null, e.clientX, e.clientY);
   };
 
   private clearHover(x: number, y: number): void {
@@ -754,6 +786,10 @@ export class DeskExperience {
       this.callbacks.onHoverChange?.(null, x, y);
     }
   }
+
+  private handlePointerLeave = (): void => {
+    this.cassetteRack?.setHover(false, null);
+  };
 
   private handlePointerDown = (e: PointerEvent): void => {
     this.pointerDownPos = { x: e.clientX, y: e.clientY };
@@ -830,7 +866,12 @@ export class DeskExperience {
     this.raycaster.setFromCamera(this.pointer, this.cameraRig.camera);
     const hits = this.raycaster.intersectObjects(this.interactiveObjects, false);
     const hit = hits[0]?.object;
-    if (!hit) return;
+    if (!hit) {
+      // 没点到别的物件：看看是不是点中了磁带盒里的某盘磁带
+      const rackPick = this.cassetteRack?.pick(this.raycaster);
+      if (rackPick && rackPick.index !== null) this.cassetteRack?.play(rackPick.index);
+      return;
+    }
 
     const hitKey =
       hit.name.startsWith('lamp_head_') || hit.name === 'lamp_bulb' ? 'lamp_head' : hit.name;
@@ -872,6 +913,7 @@ export class DeskExperience {
     this.tapeDeck.update(dt);
     this.keycapRig?.update(dt);
     this.penHolder?.update(dt);
+    this.cassetteRack?.update(dt);
     this.crtDisplay.update(dt, elapsed);
     this.calculator?.update(dt, elapsed);
 
@@ -884,6 +926,7 @@ export class DeskExperience {
     window.removeEventListener('resize', this.handleResize);
     this.canvas.removeEventListener('pointermove', this.handlePointerMove);
     this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
+    this.canvas.removeEventListener('pointerleave', this.handlePointerLeave);
     window.removeEventListener('pointerup', this.handlePointerUp);
     this.canvas.removeEventListener('wheel', this.handleWheel);
     this.calculator?.dispose();
@@ -891,6 +934,8 @@ export class DeskExperience {
     this.keycapRig?.dispose();
     this.retroMouse?.dispose();
     this.retroMouse = null;
+    this.cassetteRack?.dispose();
+    this.cassetteRack = null;
     this.cassettePlayer?.dispose();
     this.cassettePlayer = null;
     this.penHolder?.dispose();

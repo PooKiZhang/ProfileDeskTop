@@ -57,6 +57,12 @@ const LABEL_COLOR = 0xc9347c;
 const BODY_CSS = '#213f8c';
 const FONT_STACK = '"Helvetica Neue", Helvetica, Arial, sans-serif';
 
+/** 磁带厚度、装进窗里时顶面比凸台顶面低多少 */
+const TAPE_THICKNESS = 0.012;
+const SLOT_SINK = 0.0022;
+/** 磁带躺平后的朝向：绕 x 轴转 -90°，标签面（+z）朝上、顶边（+y）朝里 */
+const SLOT_QUAT = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+
 interface Disposable {
   dispose: () => void;
 }
@@ -291,6 +297,12 @@ export class CassettePlayer {
   public readonly group = new THREE.Group();
 
   private readonly disposables: Disposable[] = [];
+  /** 顶盖前沿那排按键（顺序：REW / STOP / PLAY / FF） */
+  private readonly buttons: THREE.Mesh[] = [];
+  private readonly buttonBaseY: number;
+  /** 装进磁带后盖在窗上的那层茶色玻璃 */
+  private readonly glass: THREE.Mesh;
+  private readonly glassMat: THREE.MeshStandardMaterial;
 
   constructor(options: { shadows?: boolean } = {}) {
     const shadows = options.shadows ?? true;
@@ -434,10 +446,34 @@ export class CassettePlayer {
 
     // 凸台前沿靠左一排 4 颗白色按键
     const buttonGeo = track(new RoundedBoxGeometry(BUTTON_W, BUTTON_H, BUTTON_D, 2, 0.0008));
+    this.buttonBaseY = shelfTop + BUTTON_H / 2;
     for (let i = 0; i < BUTTON_COUNT; i++) {
       const x = BUTTON_LEFT_X + BUTTON_W / 2 + i * (BUTTON_W + BUTTON_GAP);
-      add(buttonGeo, buttonMat, x, shelfTop + BUTTON_H / 2, RAISED_FRONT_Z + 0.0002 + BUTTON_D / 2);
+      this.buttons.push(
+        add(buttonGeo, buttonMat, x, this.buttonBaseY, RAISED_FRONT_Z + 0.0002 + BUTTON_D / 2)
+      );
     }
+
+    // 茶色玻璃：平时不显示，磁带装进去才浮出来，盖在磁带上面
+    this.glassMat = track(
+      new THREE.MeshStandardMaterial({
+        color: 0x1b0e0e,
+        roughness: 0.12,
+        metalness: 0.3,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      })
+    );
+    this.glass = add(
+      track(plateGeometry(WINDOW_W, WINDOW_D, 0.0015, 0.0002)),
+      this.glassMat,
+      0,
+      raisedTop - 0.0003,
+      WINDOW_Z
+    );
+    this.glass.castShadow = false;
+    this.glass.visible = false;
 
     // 左侧窄边上竖着印的小字
     decal(
@@ -469,6 +505,33 @@ export class CassettePlayer {
       BODY_D / 2 + 0.0003,
       false
     );
+  }
+
+  /**
+   * 磁带装进窗里的程度（0 = 空，1 = 装好）：茶色玻璃浮出来、PLAY 键按下去。
+   */
+  public setLoaded(amount: number): void {
+    const a = THREE.MathUtils.clamp(amount, 0, 1);
+    this.glass.visible = a > 0.01;
+    this.glassMat.opacity = 0.4 * a;
+    const play = this.buttons[2];
+    if (play) play.position.y = this.buttonBaseY - 0.0014 * a;
+  }
+
+  /**
+   * 一盘磁带躺进磁带窗后的落点（世界坐标）：标签朝上、长边顺着机身、顶边朝里，
+   * 整盘沉在凸台顶面以下，只有窗洞里那一截露出来。
+   *
+   * @param outPos 磁带中心的位置
+   * @param outQuat 磁带的朝向（磁带自身 +z 是标签面、+y 是顶边）
+   */
+  public getSlotPose(outPos: THREE.Vector3, outQuat: THREE.Quaternion): void {
+    this.group.updateWorldMatrix(true, false);
+    const top = BODY_H + SHELF_H + RAISED_H;
+    outPos.set(0, top - SLOT_SINK - TAPE_THICKNESS / 2, WINDOW_Z);
+    this.group.localToWorld(outPos);
+    this.group.getWorldQuaternion(outQuat);
+    outQuat.multiply(SLOT_QUAT);
   }
 
   public dispose(): void {
