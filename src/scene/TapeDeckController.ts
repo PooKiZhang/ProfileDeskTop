@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PROJECTS, type ProjectItem } from '../config/projects';
+import { BUILTIN_PROJECTS as PROJECTS, type ProjectItem } from '../config/projects';
 
 export type TapeDeckPhase = 'idle' | 'ejecting' | 'inserting' | 'reading' | 'loaded';
 

@@ -3,18 +3,23 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { plateGeometry, roundedRectShape } from './geom';
 import type { CassettePlayer } from './CassettePlayer';
 import type { InteractiveTargetMeta } from '../config/siteConfig';
+import { getTapes } from '../config/catalog';
+import { loadImage } from '../config/art';
+import { paintTapeLabel, paintTapeSpine, type TapeSpec } from '../config/tapeArt';
 
 /**
- * 磁带盒 + 5 盘竖着插在里面的磁带。
+ * 磁带盒 + 竖着插在里面的磁带。
+ *
+ * 内置 5 盘；后台新增的磁带会自动加进来，每 5 盘一盒，多出来的盒子在第一盒右边排成一排。
  *
  * 交互：
- *   - 鼠标移到盒子上：5 盘磁带一起升起来、沿盒子排开、转过来露出标签（摊开）
+ *   - 鼠标移到某个盒子上：这一盒的磁带一起升起来、沿盒子排开、转过来露出标签（摊开）
  *   - 指到其中一盘：那盘再往外探出来一截，整张标签都看得清
  *   - 点一盘：它飞到磁带机上方、翻平、落进磁带窗；窗上浮出一层茶色玻璃，
  *     磁带机开始放这盘带子（带盘转多快、磁带卷谁胖谁瘦，都由磁带机的走带状态决定）
  *   - 再点另一盘：原先那盘飞回盒子，新的一盘装进去
  *
- * 坐标约定（盒子自己的 local）：原点在盒子底面中心，+x 沿着盒子长边（磁带排开的方向），
+ * 坐标约定（每个盒子自己的 local）：原点在盒子底面中心，+x 沿着盒子长边（磁带排开的方向），
  * +z 朝人，+y 向上。磁带自身：+z 是标签面，+y 是顶边，x 是长边。
  */
 
@@ -30,9 +35,11 @@ const BOX_H = 0.034;
 const WALL = 0.003;
 const FLOOR = 0.003;
 const BOX_COLOR = 0xe6e3dc;
+/** 多出来的盒子沿世界 +x 排开，盒子中心之间的间距 */
+const BOX_PITCH = 0.112;
 
-/** 盒内间距 / 摊开后的间距 */
-const COUNT = 5;
+/** 每个盒子装几盘 / 盒内间距 / 摊开后的间距 */
+const PER_BOX = 5;
 const SLOT_GAP = 0.014;
 const SPREAD_GAP = 0.04;
 /** 摊开时升起的高度，逐盘再高一点，排成一道台阶 */
@@ -71,24 +78,6 @@ export interface CassetteRackOptions {
   getTransport?: () => { speed: number; left: number };
 }
 
-const FONT_STACK = '"Helvetica Neue", Helvetica, Arial, sans-serif';
-
-interface TapeSpec {
-  title: string;
-  shell: number;
-  bg: string;
-  accent: string;
-  ink: string;
-}
-
-const TAPES: TapeSpec[] = [
-  { title: "SUMMER '86", shell: 0xe9e3d2, bg: '#e2622b', accent: '#f6c443', ink: '#fff6e6' },
-  { title: 'CITY POP', shell: 0x2b2b2e, bg: '#d24d88', accent: '#7b4bd6', ink: '#fff0f6' },
-  { title: 'LO-FI', shell: 0xd8d2c2, bg: '#2c8a7e', accent: '#f2c14e', ink: '#f2fff9' },
-  { title: 'SYNTH', shell: 0x24262b, bg: '#372b78', accent: '#35c8e8', ink: '#e8f4ff' },
-  { title: 'MIX VOL.1', shell: 0xe9e3d2, bg: '#c79f24', accent: '#b2302a', ink: '#2a2118' },
-];
-
 interface Disposable {
   dispose: () => void;
 }
@@ -122,14 +111,27 @@ interface Shared {
   trapMat: THREE.Material;
 }
 
+/** 一个盒子：自己的坐标、命中盒、摊开程度，以及磁带机落点（换算到这个盒子的坐标系） */
+interface BoxRig {
+  group: THREE.Group;
+  hitBox: THREE.Mesh;
+  hover: boolean;
+  spreadAvg: number;
+  slotPos: THREE.Vector3;
+  slotQuat: THREE.Quaternion;
+  slotHover: THREE.Vector3;
+}
+
 const yawQuat = (angle: number): THREE.Quaternion =>
   new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), angle);
+
+const invMatrix = new THREE.Matrix4();
 
 const easeInOut = (u: number): number =>
   u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
 
-/** 磁带正面的标签：左边一整块撞色，右边一张贴纸写标题 */
-function labelTexture(spec: TapeSpec): THREE.CanvasTexture {
+/** 磁带正面的标签贴图；后台上传了封面的，图片加载完后重画一次 */
+function labelTexture(spec: TapeSpec, track: <T extends Disposable>(item: T) => T): THREE.CanvasTexture {
   const W = 512;
   const H = 228;
   const S = 2;
@@ -139,59 +141,25 @@ function labelTexture(spec: TapeSpec): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
   ctx.scale(S, S);
 
-  ctx.fillStyle = spec.bg;
-  ctx.fillRect(0, 0, W, H);
-
-  // 左侧撞色块 + 一个写着 A 面的大圆
-  ctx.fillStyle = spec.accent;
-  ctx.fillRect(0, 0, 168, H);
-  ctx.fillStyle = spec.bg;
-  ctx.beginPath();
-  ctx.arc(84, H / 2, 54, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = spec.ink;
-  ctx.font = `800 44px ${FONT_STACK}`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('A', 84, H / 2 + 2);
-
-  // 右侧贴纸
-  ctx.fillStyle = '#f4efe2';
-  ctx.beginPath();
-  ctx.roundRect(194, 22, 296, 124, 10);
-  ctx.fill();
-  ctx.fillStyle = '#2a2622';
-  ctx.textAlign = 'left';
-  let size = 44;
-  ctx.font = `800 ${size}px ${FONT_STACK}`;
-  const maxW = 262;
-  while (ctx.measureText(spec.title).width > maxW && size > 20) {
-    size -= 2;
-    ctx.font = `800 ${size}px ${FONT_STACK}`;
-  }
-  ctx.fillText(spec.title, 212, 70);
-  ctx.fillStyle = 'rgba(42,38,34,0.72)';
-  ctx.font = `600 18px ${FONT_STACK}`;
-  ctx.fillText('SIDE A · C-60', 212, 118);
-
-  // 贴纸下面两道横线
-  ctx.strokeStyle = 'rgba(244,239,226,0.85)';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(200, 178);
-  ctx.lineTo(486, 178);
-  ctx.moveTo(200, 204);
-  ctx.lineTo(420, 204);
-  ctx.stroke();
-
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = track(new THREE.CanvasTexture(canvas));
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
+
+  const paint = (cover: CanvasImageSource | null): void => {
+    paintTapeLabel(ctx, W, H, spec, cover);
+    tex.needsUpdate = true;
+  };
+  paint(null);
+  if (spec.coverUrl) {
+    void loadImage(spec.coverUrl).then((img) => {
+      if (img) paint(img);
+    });
+  }
   return tex;
 }
 
 /** 磁带侧脊上的小标签：竖着写标题，插在盒子里时朝外 */
-function spineTexture(spec: TapeSpec): THREE.CanvasTexture {
+function spineTexture(spec: TapeSpec, track: <T extends Disposable>(item: T) => T): THREE.CanvasTexture {
   const W = 48;
   const H = 320;
   const S = 2;
@@ -200,19 +168,9 @@ function spineTexture(spec: TapeSpec): THREE.CanvasTexture {
   canvas.height = H * S;
   const ctx = canvas.getContext('2d')!;
   ctx.scale(S, S);
-  ctx.fillStyle = spec.bg;
-  ctx.fillRect(0, 0, W, H);
-  ctx.save();
-  ctx.translate(W / 2, H / 2);
-  ctx.rotate(-Math.PI / 2);
-  ctx.fillStyle = spec.ink;
-  ctx.font = `700 26px ${FONT_STACK}`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(spec.title, 0, 1);
-  ctx.restore();
+  paintTapeSpine(ctx, W, H, spec);
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = track(new THREE.CanvasTexture(canvas));
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
   return tex;
@@ -258,7 +216,10 @@ class Cassette {
 
   constructor(
     public readonly index: number,
-    spec: TapeSpec,
+    /** 在自己那个盒子里的格位（0..4） */
+    public readonly slot: number,
+    public readonly box: number,
+    public readonly spec: TapeSpec,
     shared: Shared,
     track: <T extends Disposable>(item: T) => T
   ) {
@@ -275,7 +236,7 @@ class Cassette {
     const label = new THREE.Mesh(
       shared.labelGeo,
       track(
-        new THREE.MeshStandardMaterial({ map: track(labelTexture(spec)), roughness: 0.62 })
+        new THREE.MeshStandardMaterial({ map: labelTexture(spec, track), roughness: 0.62 })
       )
     );
     label.position.set(0, 0.011, front + 0.0002);
@@ -322,7 +283,7 @@ class Cassette {
     const spine = new THREE.Mesh(
       shared.spineGeo,
       track(
-        new THREE.MeshStandardMaterial({ map: track(spineTexture(spec)), roughness: 0.62 })
+        new THREE.MeshStandardMaterial({ map: spineTexture(spec, track), roughness: 0.62 })
       )
     );
     spine.rotation.y = Math.PI / 2;
@@ -373,20 +334,13 @@ export class CassetteRack {
   public readonly group = new THREE.Group();
 
   private readonly cassettes: Cassette[] = [];
-  private readonly hitBox: THREE.Mesh;
+  private readonly boxes: BoxRig[] = [];
   private readonly deck: CassettePlayer;
   private readonly options: CassetteRackOptions;
   private readonly disposables: Disposable[] = [];
 
-  private hover = false;
   private hoverIndex: number | null = null;
   private loadedAmount = 0;
-  private spreadAvg = 0;
-
-  /** 磁带机里的落点（已经换算到盒子自己的坐标系） */
-  private readonly slotPos = new THREE.Vector3();
-  private readonly slotQuat = new THREE.Quaternion();
-  private readonly slotHover = new THREE.Vector3();
 
   private readonly idleQuat = yawQuat(-Math.PI / 2);
   private readonly spreadQuat = yawQuat(-Math.PI / 2 + SPREAD_YAW);
@@ -413,15 +367,11 @@ export class CassetteRack {
       return item;
     };
 
-    // —— 盒子 ——
     const boxMat = track(new THREE.MeshStandardMaterial({ color: BOX_COLOR, roughness: 0.62 }));
-    const walls = new THREE.Mesh(track(wallsGeometry()), boxMat);
-    walls.castShadow = shadows;
-    walls.receiveShadow = shadows;
-    this.group.add(walls);
-    const floor = new THREE.Mesh(track(plateGeometry(BOX_W, BOX_D, 0.006, FLOOR)), boxMat);
-    floor.receiveShadow = shadows;
-    this.group.add(floor);
+    const wallsGeo = track(wallsGeometry());
+    const floorGeo = track(plateGeometry(BOX_W, BOX_D, 0.006, FLOOR));
+    const hitGeo = track(new THREE.BoxGeometry(BOX_W + 0.024, 0.08, BOX_D + 0.024));
+    const hitMat = track(new THREE.MeshBasicMaterial());
 
     // —— 磁带共用的小零件 ——
     const windowGeo = plateGeometry(0.06, 0.02, 0.002, 0.0002);
@@ -455,72 +405,119 @@ export class CassetteRack {
       trapMat: track(new THREE.MeshStandardMaterial({ color: 0xbdb7a8, roughness: 0.6 })),
     };
 
-    TAPES.forEach((spec, i) => {
-      const tape = new Cassette(i, spec, shared, track);
-      tape.group.position.copy(this.idlePos(i));
+    // —— 磁带：内置 5 盘 + 后台新增的，每 5 盘一盒 ——
+    const tapes = getTapes();
+    const boxCount = Math.max(1, Math.ceil(tapes.length / PER_BOX));
+    for (let b = 0; b < boxCount; b++) {
+      const boxGroup = new THREE.Group();
+      boxGroup.name = `cassette_box_${b}`;
+      boxGroup.position.set(b * BOX_PITCH, 0, 0);
+
+      const walls = new THREE.Mesh(wallsGeo, boxMat);
+      walls.castShadow = shadows;
+      walls.receiveShadow = shadows;
+      boxGroup.add(walls);
+      const floor = new THREE.Mesh(floorGeo, boxMat);
+      floor.receiveShadow = shadows;
+      boxGroup.add(floor);
+
+      // 命中盒：看不见，只管"鼠标是不是在盒子这一片"
+      const hitBox = new THREE.Mesh(hitGeo, hitMat);
+      hitBox.position.y = 0.04;
+      hitBox.visible = false;
+      boxGroup.add(hitBox);
+
+      this.group.add(boxGroup);
+      this.boxes.push({
+        group: boxGroup,
+        hitBox,
+        hover: false,
+        spreadAvg: 0,
+        slotPos: new THREE.Vector3(),
+        slotQuat: new THREE.Quaternion(),
+        slotHover: new THREE.Vector3(),
+      });
+    }
+
+    tapes.forEach((spec, i) => {
+      const box = Math.floor(i / PER_BOX);
+      const slot = i % PER_BOX;
+      const tape = new Cassette(i, slot, box, spec, shared, track);
+      tape.group.position.copy(this.idlePos(slot));
       tape.group.quaternion.copy(this.idleQuat);
-      this.group.add(tape.group);
+      this.boxes[box].group.add(tape.group);
       this.cassettes.push(tape);
     });
-
-    // —— 命中盒：看不见，只管"鼠标是不是在盒子这一片" ——
-    this.hitBox = new THREE.Mesh(
-      track(new THREE.BoxGeometry(BOX_W + 0.024, 0.08, BOX_D + 0.024)),
-      track(new THREE.MeshBasicMaterial())
-    );
-    this.hitBox.position.y = 0.04;
-    this.hitBox.visible = false;
-    this.group.add(this.hitBox);
   }
 
-  private idlePos(i: number): THREE.Vector3 {
-    return new THREE.Vector3((i - (COUNT - 1) / 2) * SLOT_GAP, FLOOR + TAPE_H / 2, 0);
+  /** 盒子整体的朝向（多出来的盒子共用同一个朝向，沿世界 +x 排开） */
+  public setYaw(yaw: number): void {
+    for (const box of this.boxes) box.group.rotation.y = yaw;
   }
 
-  private spreadPos(i: number): THREE.Vector3 {
+  /** 这个盒子里有几盘 */
+  private countInBox(box: number): number {
+    return Math.min(PER_BOX, this.cassettes.length - box * PER_BOX);
+  }
+
+  private idlePos(slot: number): THREE.Vector3 {
+    return new THREE.Vector3((slot - (PER_BOX - 1) / 2) * SLOT_GAP, FLOOR + TAPE_H / 2, 0);
+  }
+
+  private spreadPos(slot: number): THREE.Vector3 {
     return new THREE.Vector3(
-      (i - (COUNT - 1) / 2) * SPREAD_GAP,
-      FLOOR + TAPE_H / 2 + SPREAD_RISE + i * SPREAD_STEP,
-      0
+      (slot - (PER_BOX - 1) / 2) * SPREAD_GAP,
+      FLOOR + TAPE_H / 2 + SPREAD_RISE + slot * SPREAD_STEP
     );
   }
 
   /**
-   * 把磁带机里的落点换算到盒子自己的坐标系里。盒子或磁带机挪过位置要重新算一次。
+   * 把磁带机里的落点换算到每个盒子自己的坐标系里。盒子或磁带机挪过位置要重新算一次。
    */
   public syncSlot(): void {
     this.group.updateWorldMatrix(true, false);
     this.deck.getSlotPose(this.tmpPos, this.tmpQuat);
-    this.slotPos.copy(this.group.worldToLocal(this.tmpPos));
-    this.slotQuat
-      .copy(this.group.getWorldQuaternion(this.tmpQuat2).invert())
-      .multiply(this.tmpQuat);
-    this.slotHover.copy(this.slotPos);
-    this.slotHover.y += HOVER_HEIGHT;
+    for (const box of this.boxes) {
+      box.group.updateWorldMatrix(true, false);
+      // 注意：worldToLocal 会就地改掉传进去的向量，所以这里先复制再换算
+      box.slotPos.copy(this.tmpPos).applyMatrix4(invMatrix.copy(box.group.matrixWorld).invert());
+      box.slotQuat
+        .copy(box.group.getWorldQuaternion(this.tmpQuat2).invert())
+        .multiply(this.tmpQuat);
+      box.slotHover.copy(box.slotPos);
+      box.slotHover.y += HOVER_HEIGHT;
+    }
   }
 
-  /** 鼠标指在哪：over = 是否在盒子这一片，index = 指到的是哪盘磁带 */
-  public pick(raycaster: THREE.Raycaster): { over: boolean; index: number | null } {
+  /** 鼠标指在哪：over = 是否在某个盒子这一片，index = 指到的是哪盘磁带，box = 哪个盒子 */
+  public pick(raycaster: THREE.Raycaster): { over: boolean; index: number | null; box: number | null } {
     const shells: THREE.Mesh[] = [];
     for (const c of this.cassettes) if (c.state === 'slot') shells.push(c.shell);
     const hits = raycaster.intersectObjects(shells, false);
     if (hits.length > 0) {
       const index = this.cassettes.findIndex((c) => c.shell === hits[0].object);
-      return { over: true, index };
+      return { over: true, index, box: this.cassettes[index].box };
     }
-    return { over: raycaster.intersectObject(this.hitBox, false).length > 0, index: null };
+    for (let b = 0; b < this.boxes.length; b++) {
+      if (raycaster.intersectObject(this.boxes[b].hitBox, false).length > 0) {
+        return { over: true, index: null, box: b };
+      }
+    }
+    return { over: false, index: null, box: null };
   }
 
-  public setHover(over: boolean, index: number | null): void {
-    this.hover = over;
-    this.hoverIndex = over ? index : null;
+  public setHover(box: number | null, index: number | null): void {
+    this.boxes.forEach((b, i) => {
+      b.hover = box === i;
+    });
+    this.hoverIndex = box !== null ? index : null;
   }
 
   /** 悬停提示：直接复用桌面上那套 tooltip */
   public metaOf(index: number): InteractiveTargetMeta {
     return {
       id: `cassette_rack_${index}`,
-      label: `放进磁带机｜${TAPES[index].title}`,
+      label: `放进磁带机｜${this.cassettes[index]?.spec.title ?? ''}`,
       action: 'cassette',
     };
   }
@@ -565,23 +562,24 @@ export class CassetteRack {
     if (!f) return;
     f.t = Math.min(1, f.t + dt / f.duration);
     const g = c.group;
+    const box = this.boxes[c.box];
 
     if (f.dir === 'in') {
       if (f.t < 0.62) {
         const a = easeInOut(f.t / 0.62);
-        g.position.lerpVectors(f.startPos, this.slotHover, a);
+        g.position.lerpVectors(f.startPos, box.slotHover, a);
         g.position.y += Math.sin(a * Math.PI) * 0.04;
-        g.quaternion.slerpQuaternions(f.startQuat, this.slotQuat, a);
+        g.quaternion.slerpQuaternions(f.startQuat, box.slotQuat, a);
       } else {
         const b = easeInOut((f.t - 0.62) / 0.38);
-        g.position.lerpVectors(this.slotHover, this.slotPos, b);
-        g.quaternion.copy(this.slotQuat);
+        g.position.lerpVectors(box.slotHover, box.slotPos, b);
+        g.quaternion.copy(box.slotQuat);
       }
       if (f.t >= 1) {
         c.state = 'loaded';
         c.flight = null;
-        g.position.copy(this.slotPos);
-        g.quaternion.copy(this.slotQuat);
+        g.position.copy(box.slotPos);
+        g.quaternion.copy(box.slotQuat);
         this.options.onLoaded?.(c.index);
       }
       return;
@@ -590,14 +588,14 @@ export class CassetteRack {
     // 飞回盒子：先从窗里升起来，再落到自己的格子里
     if (f.t < 0.38) {
       const a = easeInOut(f.t / 0.38);
-      g.position.lerpVectors(f.startPos, this.slotHover, a);
-      g.quaternion.slerpQuaternions(f.startQuat, this.slotQuat, a);
+      g.position.lerpVectors(f.startPos, box.slotHover, a);
+      g.quaternion.slerpQuaternions(f.startQuat, box.slotQuat, a);
     } else {
       const b = easeInOut((f.t - 0.38) / 0.62);
-      this.tmpPos.copy(this.idlePos(c.index));
-      g.position.lerpVectors(this.slotHover, this.tmpPos, b);
+      this.tmpPos.copy(this.idlePos(c.slot));
+      g.position.lerpVectors(box.slotHover, this.tmpPos, b);
       g.position.y += Math.sin(b * Math.PI) * 0.04;
-      g.quaternion.slerpQuaternions(this.slotQuat, this.idleQuat, b);
+      g.quaternion.slerpQuaternions(box.slotQuat, this.idleQuat, b);
     }
     if (f.t >= 1) {
       c.state = 'slot';
@@ -609,17 +607,18 @@ export class CassetteRack {
     const k = (rate: number): number => 1 - Math.exp(-dt * rate);
     const transport = this.options.getTransport?.() ?? null;
     let loaded = false;
-    let spreadSum = 0;
+    const spreadSum = this.boxes.map(() => 0);
 
     for (const c of this.cassettes) {
+      const box = this.boxes[c.box];
       if (c.state === 'slot') {
-        const spreadTarget = this.hover ? 1 : 0;
+        const spreadTarget = box.hover ? 1 : 0;
         // 靠左的先动，逐盘跟上，摊开时像一道波浪
-        c.spread += (spreadTarget - c.spread) * k(11 - c.index * 1.2);
+        c.spread += (spreadTarget - c.spread) * k(11 - c.slot * 1.2);
         c.pop += ((this.hoverIndex === c.index ? 1 : 0) - c.pop) * k(14);
-        spreadSum += c.spread;
+        spreadSum[c.box] += c.spread;
 
-        this.tmpPos.copy(this.idlePos(c.index)).lerp(this.spreadPos(c.index), c.spread);
+        this.tmpPos.copy(this.idlePos(c.slot)).lerp(this.spreadPos(c.slot), c.spread);
         this.tmpQuat.copy(this.idleQuat).slerp(this.spreadQuat, c.spread);
         if (c.pop > 0.001) {
           this.tmpPos.addScaledVector(this.popNormal, POP_OUT * c.pop);
@@ -639,8 +638,10 @@ export class CassetteRack {
     }
 
     // 摊开时命中范围跟着一起放宽，免得鼠标在两盘之间晃一下就收拢
-    this.spreadAvg = spreadSum / COUNT;
-    this.hitBox.scale.set(1 + 1.6 * this.spreadAvg, 1 + 0.9 * this.spreadAvg, 1);
+    this.boxes.forEach((box, i) => {
+      box.spreadAvg = spreadSum[i] / Math.max(1, this.countInBox(i));
+      box.hitBox.scale.set(1 + 1.6 * box.spreadAvg, 1 + 0.9 * box.spreadAvg, 1);
+    });
 
     this.loadedAmount += ((loaded ? 1 : 0) - this.loadedAmount) * k(9);
     this.deck.setLoaded(this.loadedAmount);
@@ -655,7 +656,7 @@ export class CassetteRack {
 
 /**
  * 把磁带盒摆到磁带机正后方偏左（软盘后面那块空地），位置跟着磁带机走。
- * 往右让开一点，免得从默认机位看过去被笔筒挡住。
+ * 往右让开一点，免得从默认机位看过去被笔筒挡住。多出来的盒子沿世界 +x 排成一排。
  */
 export function addCassetteRack(
   scene: THREE.Scene,
@@ -672,7 +673,7 @@ export function addCassetteRack(
     deskBox.max.y,
     deck.group.position.z - 0.18
   );
-  rack.group.rotation.y = 0.35;
+  rack.setYaw(0.35);
   scene.add(rack.group);
   rack.syncSlot();
   return rack;

@@ -1,8 +1,17 @@
-import { PROJECTS, getProjectById, type ProjectItem } from '../config/projects';
+import { getProjects, getProjectById } from '../config/catalog';
+import type { ProjectItem } from '../config/projects';
 
 export interface ProjectReaderCallbacks {
   onSelectTape: (projectId: string) => void;
 }
+
+/** 拼进 innerHTML 的文字都过一遍：后台填的内容不能变成标签 */
+const esc = (s: string): string =>
+  s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+
+/** 只放行 http(s) / mailto 链接 */
+const safeUrl = (url: string | undefined): string | null =>
+  url && /^(https?:\/\/|mailto:)/i.test(url) ? url : null;
 
 /**
  * 辅助网页阅读层（不遮挡 3D 显示器本身）：
@@ -137,10 +146,16 @@ export class ProjectReader {
     this.expandedMeta.textContent = `${project.period} · ${project.role}`;
     window.history.replaceState(null, '', `#project/${project.slug}`);
 
+    const link = safeUrl(project.linkUrl);
+    const linkHtml = link
+      ? `<p class="expanded-link"><a href="${esc(link)}" target="_blank" rel="noopener noreferrer">打开项目链接 ↗</a></p>`
+      : '';
+
     if (project.pages.length === 0) {
       this.expandedBody.innerHTML = `
         <div class="expanded-intro">
-          <p>${project.summary}</p>
+          <p>${esc(project.summary)}</p>
+          ${linkHtml}
         </div>
       `;
     } else {
@@ -148,8 +163,8 @@ export class ProjectReader {
         .map(
           (p) => `
           <figure class="expanded-figure">
-            <img src="${p.image}" alt="${p.caption ?? project.title}" loading="lazy" data-lightbox-src="${p.image}" data-lightbox-caption="${p.caption ?? ''}" />
-            <figcaption>${p.caption ?? ''}</figcaption>
+            <img src="${esc(p.image)}" alt="${esc(p.caption ?? project.title)}" loading="lazy" data-lightbox-src="${esc(p.image)}" data-lightbox-caption="${esc(p.caption ?? '')}" />
+            <figcaption>${esc(p.caption ?? '')}</figcaption>
           </figure>
         `
         )
@@ -157,7 +172,8 @@ export class ProjectReader {
 
       this.expandedBody.innerHTML = `
         <div class="expanded-intro">
-          <p>${project.summary}</p>
+          <p>${esc(project.summary)}</p>
+          ${linkHtml}
         </div>
         <div class="expanded-gallery">${pagesHtml}</div>
       `;
@@ -189,20 +205,20 @@ export class ProjectReader {
   }
 
   private renderProjectsList(): void {
-    this.listContainer.innerHTML = PROJECTS.map((p) => {
+    this.listContainer.innerHTML = getProjects().map((p) => {
       const isCurrent = this.activeProject?.id === p.id;
       return `
         <article class="project-card ${isCurrent ? 'is-active' : ''}">
           <div class="project-card-head">
-            <span class="project-badge" style="background:${p.accentColor}">${p.shortTitle}</span>
+            <span class="project-badge" style="background:${esc(p.accentColor)}">${esc(p.shortTitle)}</span>
             ${isCurrent ? '<span class="project-in-slot">已在电脑槽内</span>' : ''}
           </div>
-          <h3>${p.title}</h3>
-          <p class="project-card-meta">${p.period} · ${p.role}${p.pages.length ? ` · 共 ${p.pages.length} 页` : ''}</p>
-          <p class="project-card-summary">${p.summary}</p>
+          <h3>${esc(p.title)}</h3>
+          <p class="project-card-meta">${esc(p.period)} · ${esc(p.role)}${p.pages.length ? ` · 共 ${p.pages.length} 页` : ''}</p>
+          <p class="project-card-summary">${esc(p.summary)}</p>
           <div class="project-card-actions">
-            <button type="button" class="btn-primary" data-insert-project="${p.id}">插带到电脑查看</button>
-            <button type="button" class="btn-secondary" data-read-project="${p.id}">直接展开阅读</button>
+            <button type="button" class="btn-primary" data-insert-project="${esc(p.id)}">插带到电脑查看</button>
+            <button type="button" class="btn-secondary" data-read-project="${esc(p.id)}">直接展开阅读</button>
           </div>
         </article>
       `;

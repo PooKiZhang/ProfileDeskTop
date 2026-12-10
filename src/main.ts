@@ -3,12 +3,17 @@ import { DeskExperience } from './scene/DeskExperience';
 import { ProjectReader } from './ui/ProjectReader';
 import { detectQuality, hasWebGL, LITE_PAGE_URL } from './config/quality';
 import { mountCalculatorFab } from './ui/CalculatorWidget';
+import { loadCatalog } from './config/catalog';
 
 // 没有 WebGL（老设备、内嵌浏览器、禁用了硬件加速）时，直接走纯 HTML 简版页，
 // 不留一个白屏或一句「加载失败」给访客。
 if (!hasWebGL()) {
   window.location.replace(LITE_PAGE_URL);
 }
+
+async function boot(): Promise<void> {
+  // 先把后台新增的磁带、软盘拉进来（后台没开就只用内置内容），再搭场景
+  await loadCatalog();
 
 const quality = detectQuality();
 
@@ -186,3 +191,6 @@ document.querySelectorAll<HTMLButtonElement>('[data-action]').forEach((btn) => {
     }
   });
 });
+}
+
+void boot();

@@ -4,6 +4,10 @@
  * 不带任何音频文件：5 盘磁带各自的曲子都用 WebAudio 现场合成（和弦铺底 + 贝斯 + 鼓 + 琶音），
  * 再过一遍「磁带」这条链路（轻微饱和 → 高频滚降 → 抖晃），听感上像一台真的卡带机。
  *
+ * 后台上传的磁带带 MP3：走 <audio> 元素，接进同一条磁带链路（同样有底噪和抖晃），
+ * 快进靠倍速播放（音调拔高，和真机一样），倒带靠逐帧回拨（只有底噪），播完从头再来。
+ * 没传音频的磁带回落到内置的合成曲。
+ *
  * 走带模型：
  *   - 整盘磁带按 16 分音符切成「步」，A 面 32 小节（512 步），B 面再 512 步；
  *     播放到一面的尽头会自动翻面掉头接着放（机身印着 AUTO REVERSE）。
@@ -83,7 +87,7 @@ interface TapeProgram {
 const MAJOR = [0, 2, 4, 5, 7, 9, 11];
 const MINOR = [0, 2, 3, 5, 7, 8, 10];
 
-/** 顺序和磁带盒里那 5 盘一一对应 */
+/** 顺序和磁带盒里内置的那 5 盘一一对应 */
 const PROGRAMS: TapeProgram[] = [
   {
     title: "SUMMER '86",
@@ -237,11 +241,19 @@ const PROGRAMS: TapeProgram[] = [
   },
 ];
 
+/** 磁带机里现在有哪些磁带：标题，以及后台上传的音频（没有就是内置合成曲） */
+export interface TapeSource {
+  title: string;
+  audioUrl?: string;
+}
+
 const STEPS = 16;
 const SIDE_BARS = 32;
 const SIDE_STEPS = SIDE_BARS * STEPS;
 /** 快进 / 倒带的走带倍速 */
 const WIND = 7;
+/** 文件磁带快进时的播放倍速（音调跟着拔高） */
+const FILE_WIND = 4;
 /** 提前多久把音符排进时间线（秒） */
 const LOOKAHEAD = 0.16;
 /** 快进时音调拔高多少（真机是整倍速，7 倍会高到听不见，取个折中） */
@@ -270,6 +282,12 @@ export class TapeAudio {
   private transport: Transport = 'stop';
   private volume = 0.6;
   private muted = false;
+
+  /** 磁带机里有哪些磁带（内置 5 盘 + 后台新增），顺序和磁带盒一致 */
+  private sources: TapeSource[] = PROGRAMS.map((p) => ({ title: p.title }));
+  /** 当前这盘的文件音频（有就是后台上传的那盘） */
+  private el: HTMLAudioElement | null = null;
+  private elNode: MediaElementAudioSourceNode | null = null;
 
   /** 走带位置（浮点，0..512）：磁带从头到尾的物理位置。A 面正着放，B 面反着放 */
   private g = 0;
@@ -311,7 +329,7 @@ export class TapeAudio {
     if (this.tape < 0) return 0;
     if (this.transport === 'ff') return WIND;
     if (this.transport === 'rew') return -WIND;
-    if (this.transport === 'play') return this.clockDir;
+    if (this.transport === 'play') return this.el ? 1 : this.clockDir;
     return 0;
   }
 
@@ -321,7 +339,12 @@ export class TapeAudio {
   }
 
   public get tapeTitle(): string {
-    return this.tape >= 0 ? PROGRAMS[this.tape]?.title ?? '' : '';
+    return this.tape >= 0 ? this.sources[this.tape]?.title ?? '' : '';
+  }
+
+  /** 告诉磁带机现在有哪些磁带（顺序要和磁带盒一致）；在装带之前调用 */
+  public setTapes(sources: TapeSource[]): void {
+    this.sources = sources.length > 0 ? sources : PROGRAMS.map((p) => ({ title: p.title }));
   }
 
   /** 必须在用户手势里调用：建 AudioContext 并放行 */
@@ -347,15 +370,19 @@ export class TapeAudio {
   /** 装进一盘磁带：从头开始放 */
   public loadTape(index: number): void {
     this.unlock();
+    this.releaseElement();
     this.tape = index;
     this.g = 0;
     this.side = 0;
+    const url = this.sources[index]?.audioUrl;
+    if (url) this.attachElement(url);
     this.engage('play');
   }
 
   /** 磁带退出来 */
   public ejectTape(): void {
     if (this.tape < 0) return;
+    this.releaseElement();
     this.tape = -1;
     this.g = 0;
     this.engage('stop');
@@ -377,7 +404,11 @@ export class TapeAudio {
   }
 
   /** 每帧调用：推进走带位置，并把接下来的音符排进时间线 */
-  public update(): void {
+  public update(dt = 1 / 60): void {
+    if (this.el) {
+      this.updateFile(dt);
+      return;
+    }
     const t = this.now();
     if (this.clockDir !== 0) {
       const sps = this.stepsPerSecond() * this.rate * this.clockDir;
@@ -390,6 +421,7 @@ export class TapeAudio {
     this.disposed = true;
     window.clearInterval(this.timer);
     document.removeEventListener('visibilitychange', this.handleVisibility);
+    this.releaseElement();
     void this.ctx?.close();
     this.ctx = null;
   }
@@ -422,7 +454,9 @@ export class TapeAudio {
   }
 
   private get program(): TapeProgram | null {
-    return this.tape >= 0 ? PROGRAMS[this.tape] ?? null : null;
+    if (this.tape < 0) return null;
+    // 后台新增但没传音频的磁带：借用内置的合成曲（按序号轮流）
+    return PROGRAMS[this.tape % PROGRAMS.length] ?? null;
   }
 
   private engage(t: Transport): void {
@@ -430,6 +464,13 @@ export class TapeAudio {
     this.clockDir = 0;
     this.rate = 0;
     this.endStep = null;
+
+    if (this.el) {
+      this.engageFile(this.el, t);
+      this.applyTone();
+      this.emit();
+      return;
+    }
 
     if (t !== 'stop' && this.program) {
       this.clockDir = t === 'rew' ? -1 : t === 'ff' ? 1 : this.side === 0 ? 1 : -1;
@@ -487,6 +528,87 @@ export class TapeAudio {
     this.g = step;
     this.engage('stop');
     this.clunkAt(t, 0.9);
+  }
+
+  // ———————————————————— 文件磁带（后台上传的 MP3） ————————————————————
+
+  private attachElement(url: string): void {
+    const el = new Audio();
+    el.preload = 'auto';
+    el.src = url;
+    // 接进磁带那条链路：同样有饱和、高频滚降和抖晃
+    if (this.ctx && this.music) {
+      try {
+        this.elNode = this.ctx.createMediaElementSource(el);
+        this.elNode.connect(this.music);
+      } catch (err) {
+        console.warn('MP3 接不进磁带链路，改为直接播放：', err);
+        this.elNode = null;
+      }
+    }
+    this.el = el;
+    this.applyVolume();
+  }
+
+  private releaseElement(): void {
+    const el = this.el;
+    if (!el) return;
+    el.pause();
+    el.removeAttribute('src');
+    el.load();
+    this.elNode?.disconnect();
+    this.elNode = null;
+    this.el = null;
+  }
+
+  private engageFile(el: HTMLAudioElement, t: Transport): void {
+    if (t === 'stop') {
+      el.pause();
+      return;
+    }
+    if (t === 'rew') {
+      // 倒带：磁带往回卷，没有声音，只有底噪
+      el.pause();
+      return;
+    }
+    // 快进：整倍速播放，音调跟着拔高，和真机一样「吱——」
+    const elAny = el as HTMLAudioElement & { webkitPreservesPitch?: boolean };
+    el.preservesPitch = false;
+    elAny.webkitPreservesPitch = false;
+    el.playbackRate = t === 'ff' ? FILE_WIND : 1;
+    if (el.ended || (el.duration > 0 && el.currentTime >= el.duration - 0.02)) el.currentTime = 0;
+    void el.play().catch(() => {
+      /* 浏览器拦了自动播放：等下一次点击再试 */
+    });
+  }
+
+  private updateFile(dt: number): void {
+    const el = this.el;
+    if (!el) return;
+    const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0;
+
+    if (this.transport === 'rew') {
+      el.currentTime = Math.max(0, el.currentTime - dt * WIND);
+      if (el.currentTime <= 0) {
+        this.g = 0;
+        this.engage('stop');
+        this.clunk(0.9);
+        return;
+      }
+    } else if (this.transport === 'ff') {
+      if (el.ended) {
+        this.g = SIDE_STEPS;
+        this.engage('stop');
+        this.clunk(0.9);
+        return;
+      }
+    } else if (this.transport === 'play' && el.ended) {
+      // 播完从头再来
+      el.currentTime = 0;
+      void el.play().catch(() => {});
+    }
+
+    this.g = dur > 0 ? Math.min(SIDE_STEPS, (el.currentTime / dur) * SIDE_STEPS) : 0;
   }
 
   private emit(): void {
@@ -600,16 +722,24 @@ export class TapeAudio {
 
   private handleVisibility = (): void => {
     const ctx = this.ctx;
-    if (!ctx) return;
-    if (document.hidden) void ctx.suspend();
-    else void ctx.resume();
+    const el = this.el;
+    const winding = this.transport === 'play' || this.transport === 'ff';
+    if (document.hidden) {
+      el?.pause();
+      if (ctx) void ctx.suspend();
+    } else {
+      if (ctx) void ctx.resume();
+      if (el && winding && !this.disposed) void el.play().catch(() => {});
+    }
   };
 
   private applyVolume(): void {
     const ctx = this.ctx;
+    const target = this.muted ? 0 : Math.pow(this.volume, 1.6) * 0.85;
+    // 音频链路没建成时，文件磁带直接用元素自己的音量
+    if (this.el && !this.elNode) this.el.volume = Math.min(1, target);
     if (!ctx || !this.master) return;
     // 音量旋钮走指数曲线，手感上更均匀
-    const target = this.muted ? 0 : Math.pow(this.volume, 1.6) * 0.85;
     this.master.gain.setTargetAtTime(target, ctx.currentTime, 0.03);
   }
 

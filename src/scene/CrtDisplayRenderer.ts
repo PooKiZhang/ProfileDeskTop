@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { getProjectById, type ProjectItem } from '../config/projects';
+import { getProjectById } from '../config/catalog';
+import type { ProjectItem } from '../config/projects';
 import { PROFILE } from '../config/profile';
-import { DESKTOP_ITEMS, TRASH_ITEM, findDesktopItem, type DesktopItem, type DesktopItemKind } from '../config/desktop';
+import { getDesktopItems, TRASH_ITEM, findDesktopItem, type DesktopItem, type DesktopItemKind } from '../config/desktop';
 import type { TapeDeckPhase } from './TapeDeckController';
 
 export interface CrtButtonRect {
@@ -84,6 +85,8 @@ export class CrtDisplayRenderer {
   private readonly ctx: CanvasRenderingContext2D;
   private readonly actions: CrtDisplayActions;
   private readonly dither: CanvasPattern | null;
+  /** 桌面上摆的东西：个人介绍 / 项目文件夹 / 每个项目一个网页（后台新增的软盘会自动多出来） */
+  private readonly desktopItems: DesktopItem[] = getDesktopItems();
 
   private powerOn = true;
   /** 插在软驱里的那盘 / 正在读的那盘 */
@@ -280,7 +283,11 @@ export class CrtDisplayRenderer {
     if (item.kind === 'about') {
       this.openWindow({ key: 'about', kind: 'about', title: '个人介绍', w: 580, h: 420, item, project: null, fromTape: false });
     } else if (item.kind === 'folder') {
-      this.openWindow({ key: `finder:${item.id}`, kind: 'finder', title: item.label, w: 520, h: 330, item, project: null, fromTape: false });
+      // 文件夹窗口按里面有多少个项目长高（每行 5 个）
+      const count = item.items?.length ?? 0;
+      const rows = Math.max(1, Math.ceil(count / 5));
+      const h = Math.min(660, Math.max(330, rows * 88 + 60));
+      this.openWindow({ key: `finder:${item.id}`, kind: 'finder', title: item.label, w: 520, h, item, project: null, fromTape: false });
     } else if (item.kind === 'trash') {
       this.openWindow({ key: 'trash', kind: 'trash', title: item.label, w: 340, h: 210, item, project: null, fromTape: false });
     } else {
@@ -389,6 +396,9 @@ export class CrtDisplayRenderer {
       if (project && page) this.actions.onZoomImage(page.image, page.caption ?? project.title);
     } else if (id === 'eject') {
       this.actions.onEjectTape();
+    } else if (id === 'open_link') {
+      const url = this.focusedPage()?.project?.linkUrl;
+      if (url && /^(https?:\/\/|mailto:)/i.test(url)) this.actions.onOpenExternal?.(url);
     } else if (id === 'open_resume' && PROFILE.resumeUrl) {
       this.actions.onOpenExternal?.(PROFILE.resumeUrl);
     } else if (id === 'compose_mail' && PROFILE.email) {
@@ -454,7 +464,7 @@ export class CrtDisplayRenderer {
     ctx.fillRect(0, 0, this.width, this.height);
 
     const rows = 6;
-    DESKTOP_ITEMS.forEach((item, i) => {
+    this.desktopItems.forEach((item, i) => {
       const col = Math.floor(i / rows);
       const row = i % rows;
       this.drawIcon(28 + col * CELL_W + CELL_W / 2, MENU_H + 22 + row * CELL_H, ICON, item, `icon_${item.id}`, 14, CELL_W);
@@ -675,7 +685,12 @@ export class CrtDisplayRenderer {
     ctx.strokeRect(b.x + 52, b.y + 5, b.w - 68, addrH - 13);
     ctx.font = `500 13px ${MONO}`;
     ctx.fillStyle = '#333333';
-    ctx.fillText(p ? `zhang.design/projects/${p.slug}` : 'about:blank', b.x + 60, b.y + addrH / 2 - 1);
+    const addr = p
+      ? p.linkUrl && /^https?:\/\//i.test(p.linkUrl)
+        ? p.linkUrl.replace(/^https?:\/\//, '')
+        : `zhang.design/projects/${p.slug}`
+      : 'about:blank';
+    ctx.fillText(addr, b.x + 60, b.y + addrH / 2 - 1, b.w - 84);
 
     const footerH = 44;
     const top = b.y + addrH;
@@ -725,9 +740,14 @@ export class CrtDisplayRenderer {
       ctx.fillStyle = DIM;
       ctx.textAlign = 'center';
       ctx.font = `700 20px ${FONT}`;
-      ctx.fillText('项目内容待补充', b.x + b.w / 2, ty + boxH / 2 - 14);
+      const remote = !!p?.isRemote;
+      ctx.fillText(remote ? '这个项目还没有上传图片' : '项目内容待补充', b.x + b.w / 2, ty + boxH / 2 - 14);
       ctx.font = `400 14px ${FONT}`;
-      ctx.fillText('在 src/config/projects.ts 里补上这个项目的 summary 和 pages', b.x + b.w / 2, ty + boxH / 2 + 14);
+      ctx.fillText(
+        remote ? '在后台里给它上传项目图片，或者填一个外部链接' : '在 src/config/projects.ts 里补上这个项目的 summary 和 pages',
+        b.x + b.w / 2,
+        ty + boxH / 2 + 14
+      );
       ctx.textAlign = 'left';
       ty += boxH;
     } else {
@@ -792,6 +812,7 @@ export class CrtDisplayRenderer {
       { id: 'prev', label: '◀ 上一页', disabled: total === 0 || idx === 0, show: true },
       { id: 'zoom', label: '放大查看', disabled: total === 0, show: true },
       { id: 'eject', label: '退出软盘', disabled: !canEject, show: canEject },
+      { id: 'open_link', label: '打开链接 ↗', disabled: false, show: !!p?.linkUrl },
       { id: 'next', label: '下一页 ▶', disabled: total === 0 || idx >= total - 1, show: true },
     ].filter((btn) => btn.show);
     const bw = 118;

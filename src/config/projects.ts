@@ -5,10 +5,12 @@ export interface ProjectPage {
   caption?: string;
 }
 
+/** 一张软盘 = 一个项目 */
 export interface ProjectItem {
   id: string;
-  tapeMeshName: 'project_tape_1' | 'project_tape_2' | 'project_tape_3';
-  labelMeshName: 'project_tape_label_1' | 'project_tape_label_2' | 'project_tape_label_3';
+  /** 3D 场景里这张软盘的网格名（射线拾取、悬停提示都按它找） */
+  tapeMeshName: string;
+  labelMeshName: string;
   slug: string;
   title: string;
   shortTitle: string;
@@ -16,12 +18,25 @@ export interface ProjectItem {
   role: string;
   summary: string;
   accentColor: string;
+  /** 项目封面图（阅读器、分享卡片用） */
   coverImage?: string;
+  /** 软盘盘面的真实封面（后台上传）；没有就画纸质标签 */
+  floppyCover?: string;
+  /** 软盘封面怎么贴：cover 铺满裁切，contain 完整显示 */
+  floppyCoverFit?: 'cover' | 'contain';
+  /** 外部链接（后台上传）：插盘后可以在屏内窗口里点开 */
+  linkUrl?: string;
   isPlaceholder?: boolean;
+  /** true = 后台上传的软盘（内容在后台改，不在代码里） */
+  isRemote?: boolean;
   pages: ProjectPage[];
 }
 
-export const PROJECTS: ProjectItem[] = [
+/**
+ * 内置的 3 张软盘。它们的盘面、堆叠位置都写在代码里；
+ * 后台新增的软盘在运行时从 /api/catalog 拉回来，合并在它们上面（见 config/catalog.ts）。
+ */
+export const BUILTIN_PROJECTS: ProjectItem[] = [
   {
     id: 'nanbei-app',
     tapeMeshName: 'project_tape_1',
@@ -77,11 +92,3 @@ export const PROJECTS: ProjectItem[] = [
     pages: [],
   },
 ];
-
-export function getProjectByTapeMesh(name: string): ProjectItem | undefined {
-  return PROJECTS.find((p) => p.tapeMeshName === name || p.labelMeshName === name);
-}
-
-export function getProjectById(id: string): ProjectItem | undefined {
-  return PROJECTS.find((p) => p.id === id || p.slug === id);
-}

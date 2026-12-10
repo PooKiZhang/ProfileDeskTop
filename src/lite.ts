@@ -1,4 +1,5 @@
-import { PROJECTS, type ProjectItem } from './config/projects';
+import { BUILTIN_PROJECTS, type ProjectItem } from './config/projects';
+import { getProjects, loadCatalog } from './config/catalog';
 import { PROFILE } from './config/profile';
 import { SITE_CONFIG } from './config/siteConfig';
 import { CalculatorWidget } from './ui/CalculatorWidget';
@@ -83,7 +84,16 @@ function renderProject(project: ProjectItem): HTMLElement {
   card.appendChild(el('p', 'project-summary', project.summary));
 
   if (project.isPlaceholder || !project.pages.length) {
-    card.appendChild(el('p', 'project-pending', '内容整理中'));
+    const link = project.linkUrl && /^(https?:\/\/|mailto:)/i.test(project.linkUrl) ? project.linkUrl : null;
+    if (link) {
+      const a = el('a', 'project-link', '打开项目链接 ↗');
+      a.href = link;
+      a.target = '_blank';
+      a.rel = 'noreferrer';
+      card.appendChild(a);
+    } else {
+      card.appendChild(el('p', 'project-pending', '内容整理中'));
+    }
     return card;
   }
 
@@ -164,7 +174,7 @@ function render(): void {
   projects.id = 'projects';
   projects.appendChild(el('h2', 'block-title', '作品'));
   const list = el('div', 'project-list');
-  PROJECTS.forEach((project) => list.appendChild(renderProject(project)));
+  getProjects().forEach((project) => list.appendChild(renderProject(project)));
   projects.appendChild(list);
   root.appendChild(projects);
 
@@ -172,4 +182,10 @@ function render(): void {
   root.appendChild(renderCalculator());
 }
 
+// 先用内置内容渲染（不等后台，弱网也不会白屏）；后台目录拉回来后如果有新增的软盘，再整页重画一次
 render();
+void loadCatalog().then(() => {
+  if (getProjects().length === BUILTIN_PROJECTS.length) return;
+  root.replaceChildren();
+  render();
+});

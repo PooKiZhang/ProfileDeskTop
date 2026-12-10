@@ -743,6 +743,17 @@ body,
   margin: 0;
 }
 
+.expanded-intro .expanded-link {
+  margin: 10px 0 0;
+}
+
+.expanded-link a {
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .expanded-gallery {
   max-width: 860px;
   margin: 0 auto;

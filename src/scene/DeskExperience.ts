@@ -10,6 +10,7 @@ import { BokehPass } from 'three/examples/jsm/postprocessing/BokehPass.js';
 import { DECK_BUTTON_META, INTERACTIVE_META, type InteractiveTargetMeta } from '../config/siteConfig';
 import { detectQuality, type QualitySettings } from '../config/quality';
 import { type ProjectItem } from '../config/projects';
+import { getTapes } from '../config/catalog';
 import { CameraRig, type CameraMode } from './CameraRig';
 import { WindowView } from './WindowView';
 import { LightingController } from './LightingController';
@@ -176,6 +177,10 @@ export class DeskExperience {
       this.cassettePlayer?.setVolume(state.volume, state.muted);
       this.callbacks.onDeckStateChange?.(state, this.tapeAudio.tapeTitle);
     });
+    // 磁带机里有哪些磁带：内置 5 盘 + 后台新增的（带 MP3 的走文件）
+    this.tapeAudio.setTapes(
+      getTapes().map((t) => ({ title: t.title, audioUrl: t.audioUrl }))
+    );
 
     this.crtDisplay = new CrtDisplayRenderer({
       onEjectTape: () => this.ejectProjectTape(),
@@ -839,7 +844,7 @@ export class DeskExperience {
     this.updatePointer(e);
 
     const mode = this.cameraRig.getMode();
-    if (this.calcFocused || mode !== 'desk') this.cassetteRack?.setHover(false, null);
+    if (this.calcFocused || mode !== 'desk') this.cassetteRack?.setHover(null, null);
 
     if (this.deckFocused) {
       if (this.knobDrag) {
@@ -926,10 +931,11 @@ export class DeskExperience {
     const hit = hits[0]?.object;
     const hitKey =
       hit?.name.startsWith('lamp_head_') || hit?.name === 'lamp_bulb' ? 'lamp_head' : hit?.name;
-    const meta = hitKey ? INTERACTIVE_META[hitKey] ?? null : null;
+    // 软盘按网格反查项目（后台新增的软盘不在 INTERACTIVE_META 里）
+    const meta = this.tapeDeck.metaForMesh(hit) ?? (hitKey ? INTERACTIVE_META[hitKey] ?? null : null);
 
     if (meta) {
-      this.cassetteRack?.setHover(false, null);
+      this.cassetteRack?.setHover(null, null);
       this.hoveredMeta = meta;
       this.tapeDeck.setHoveredProject(meta.action === 'tape' ? meta.projectId ?? null : null);
       this.canvas.style.cursor = 'pointer';
@@ -937,9 +943,9 @@ export class DeskExperience {
       return;
     }
 
-    // 磁带盒：鼠标移上去，5 盘磁带升起来摊开；指到哪盘，哪盘往外探
+    // 磁带盒：鼠标移上去，这一盒的磁带升起来摊开；指到哪盘，哪盘往外探
     const rackPick = this.cassetteRack?.pick(this.raycaster) ?? null;
-    this.cassetteRack?.setHover(rackPick?.over ?? false, rackPick?.index ?? null);
+    this.cassetteRack?.setHover(rackPick?.box ?? null, rackPick?.index ?? null);
     this.hoveredMeta = null;
     this.tapeDeck.setHoveredProject(null);
     if (rackPick?.over) {
@@ -965,7 +971,7 @@ export class DeskExperience {
   }
 
   private handlePointerLeave = (): void => {
-    this.cassetteRack?.setHover(false, null);
+    this.cassetteRack?.setHover(null, null);
     if (this.deckFocused && !this.knobDrag) {
       this.hoveredMeta = null;
       this.callbacks.onHoverChange?.(null, 0, 0);
@@ -1110,7 +1116,7 @@ export class DeskExperience {
 
     const hitKey =
       hit.name.startsWith('lamp_head_') || hit.name === 'lamp_bulb' ? 'lamp_head' : hit.name;
-    const meta = INTERACTIVE_META[hitKey];
+    const meta = this.tapeDeck.metaForMesh(hit) ?? INTERACTIVE_META[hitKey];
     if (!meta) return;
 
     if (meta.action === 'window') {
@@ -1151,7 +1157,7 @@ export class DeskExperience {
     this.tapeDeck.update(dt);
     this.keycapRig?.update(dt);
     this.penHolder?.update(dt);
-    this.tapeAudio.update();
+    this.tapeAudio.update(dt);
     this.cassettePlayer?.update(dt);
     this.cassetteRack?.update(dt);
     this.crtDisplay.update(dt, elapsed);
@@ -1183,6 +1189,7 @@ export class DeskExperience {
     this.retroMouse?.dispose();
     this.retroMouse = null;
     this.tapeAudio.dispose();
+    this.tapeDeck.dispose();
     this.cassetteRack?.dispose();
     this.cassetteRack = null;
     this.cassettePlayer?.dispose();
