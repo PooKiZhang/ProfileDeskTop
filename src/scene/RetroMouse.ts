@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { plateGeometry, ringGeometry } from './geom';
 
 /**
  * 桌面鼠标：整只程序化重做，造型照 1984 年麦金塔配的那只 M0100 来。
@@ -46,42 +47,9 @@ const GAP_COLOR = 0x3a2f22;
 const SEAM_COLOR = 0x54452f;
 const CABLE_COLOR = 0xe2d5b8;
 
-/** 圆角矩形（中心在原点，画在形状的 xy 平面里） */
-function roundedRectShape(w: number, d: number, r: number): THREE.Shape {
-  const hw = w / 2;
-  const hd = d / 2;
-  const shape = new THREE.Shape();
-  shape.moveTo(-hw + r, -hd);
-  shape.lineTo(hw - r, -hd);
-  shape.absarc(hw - r, -hd + r, r, -Math.PI / 2, 0, false);
-  shape.lineTo(hw, hd - r);
-  shape.absarc(hw - r, hd - r, r, 0, Math.PI / 2, false);
-  shape.lineTo(-hw + r, hd);
-  shape.absarc(-hw + r, hd - r, r, Math.PI / 2, Math.PI, false);
-  shape.lineTo(-hw, -hd + r);
-  shape.absarc(-hw + r, -hd + r, r, Math.PI, Math.PI * 1.5, false);
-  return shape;
-}
-
-/** 一块贴在顶面上的薄板：挤出方向翻成 +y，形状的 +y 对应 -z（机身前端） */
-function plateGeometry(w: number, d: number, r: number, h: number): THREE.BufferGeometry {
-  const geo = new THREE.ExtrudeGeometry(roundedRectShape(w, d, r), {
-    depth: h,
-    bevelEnabled: false,
-    curveSegments: 6,
-  });
-  geo.rotateX(-Math.PI / 2);
-  return geo;
-}
-
 /** 机身腰线：一圈比机身略大的深色细环，贴在机身上像一道分模线 */
 function seamGeometry(): THREE.BufferGeometry {
-  const outer = roundedRectShape(BODY_W + 0.0006, BODY_L + 0.0006, FOOT_R + 0.0003);
-  const inner = roundedRectShape(BODY_W - 0.004, BODY_L - 0.004, Math.max(0.001, FOOT_R - 0.002));
-  outer.holes.push(new THREE.Path(inner.getPoints(6)));
-  const geo = new THREE.ExtrudeGeometry(outer, { depth: 0.0004, bevelEnabled: false, curveSegments: 6 });
-  geo.rotateX(-Math.PI / 2);
-  return geo;
+  return ringGeometry(BODY_W + 0.0006, BODY_L + 0.0006, FOOT_R + 0.0003, 0.0023, 0.0004);
 }
 
 /**
