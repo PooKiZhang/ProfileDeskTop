@@ -18,6 +18,7 @@ import { CrtDisplayRenderer } from './CrtDisplayRenderer';
 import { addDeskBooks, addPenHolder, type PenHolder } from './DeskDecor';
 import { buildMacClassic, type MacClassicParts } from './MacClassicModel';
 import { KeycapRig } from './KeycapRig';
+import { addRetroMouse, type RetroMouse } from './RetroMouse';
 import { Calculator } from './Calculator';
 
 export interface DeskCallbacks {
@@ -44,6 +45,7 @@ export class DeskExperience {
   private penHolder: PenHolder | null = null;
   private macClassic: MacClassicParts | null = null;
   private keycapRig: KeycapRig | null = null;
+  private retroMouse: RetroMouse | null = null;
   private calculator: Calculator | null = null;
   private bokehPass: BokehPass | null = null;
   private calcFocused = false;
@@ -286,6 +288,7 @@ export class DeskExperience {
         this.penHolder = addPenHolder(this.scene, root, { shadows: this.quality.shadows });
         if (this.penHolder) this.interactiveObjects.push(this.penHolder.hit);
         this.keycapRig = new KeycapRig(root, { shadows: this.quality.shadows });
+        this.retroMouse = addRetroMouse(this.scene, root, { shadows: this.quality.shadows });
 
         // 桌面上摆一台计算器：随手压在左边那本笔记本上，位置跟着笔记本包围盒走
         const notebook = root.getObjectByName('notebook_cover_base');
@@ -881,6 +884,8 @@ export class DeskExperience {
     this.calculator?.dispose();
     this.calculator = null;
     this.keycapRig?.dispose();
+    this.retroMouse?.dispose();
+    this.retroMouse = null;
     this.penHolder?.dispose();
     this.penHolder?.group.removeFromParent();
     this.penHolder = null;
