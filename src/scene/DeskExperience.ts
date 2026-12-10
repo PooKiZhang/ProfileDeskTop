@@ -24,6 +24,9 @@ import { addCassetteRack, type CassetteRack } from './CassetteRack';
 import { TapeAudio, type DeckKey, type TapeState } from '../audio/TapeAudio';
 import { Calculator } from './Calculator';
 
+/** 泛光强度（远离屏幕时）：只给灯泡、烛火、LED 这些高光点加一点光晕 */
+const BLOOM_STRENGTH = 0.22;
+
 export interface DeskCallbacks {
   onLoadProgress?: (ratio: number, message: string) => void;
   onReady?: () => void;
@@ -142,7 +145,7 @@ export class DeskExperience {
     if (quality.bloom) {
       this.bloomPass = new UnrealBloomPass(
         new THREE.Vector2(window.innerWidth, window.innerHeight),
-        0.22,
+        BLOOM_STRENGTH,
         0.42,
         0.88
       );
@@ -173,9 +176,7 @@ export class DeskExperience {
     });
 
     this.crtDisplay = new CrtDisplayRenderer({
-      onSelectTape: (projectId) => this.selectProjectTape(projectId),
       onEjectTape: () => this.ejectProjectTape(),
-      onExpandProject: (project) => this.callbacks.onExpandProject?.(project),
       onZoomImage: (src, caption) => this.callbacks.onZoomImage?.(src, caption),
       onOpenExternal: (url) => window.open(url, '_blank', 'noopener'),
     });
@@ -780,8 +781,8 @@ export class DeskExperience {
     }
 
     if (mode === 'desk') {
-      // 如果已有项目插在电脑内且鼠标正好指在 3D 显示器屏幕上，滚轮优先滚动屏幕内容；其余区域滚轮缩放相机距离
-      if (this.crtDisplaySurface && this.tapeDeck.getPhase() === 'loaded') {
+      // 如果鼠标正好指在 3D 显示器屏幕上，滚轮优先滚动屏幕里打开的窗口；其余区域滚轮缩放相机距离
+      if (this.crtDisplaySurface) {
         this.raycaster.setFromCamera(this.pointer, this.cameraRig.camera);
         const hits = this.raycaster.intersectObject(this.crtDisplaySurface, false);
         if (hits.length > 0) {
@@ -966,10 +967,19 @@ export class DeskExperience {
     } else if (mode === 'desk') {
       this.cameraRig.beginDeskDrag(e.clientX, e.clientY);
     } else if (mode === 'monitor') {
-      this.isDraggingCrtScroll = true;
+      // 按在窗口标题栏上 = 拖窗口；否则按住拖动 = 滚动屏幕内容
+      this.isDraggingCrtScroll = !this.crtPointerDown();
       this.lastTouchY = e.clientY;
     }
   };
+
+  /** 按下时如果正好在屏内窗口的标题栏上，返回 true（交给屏内系统拖窗口） */
+  private crtPointerDown(): boolean {
+    if (!this.crtDisplaySurface) return false;
+    this.raycaster.setFromCamera(this.pointer, this.cameraRig.camera);
+    const hits = this.raycaster.intersectObject(this.crtDisplaySurface, false);
+    return hits[0]?.uv ? this.crtDisplay.pointerDownAtUv(hits[0].uv) : false;
+  }
 
   private handlePointerUp = (e: PointerEvent): void => {
     const mode = this.cameraRig.getMode();
@@ -1028,18 +1038,19 @@ export class DeskExperience {
 
     if (mode === 'monitor') {
       this.isDraggingCrtScroll = false;
-      if (dist > 6) return;
-
       this.raycaster.setFromCamera(this.pointer, this.cameraRig.camera);
 
-      // 优先命中 3D 显示器屏幕内部的按钮或图片
+      // 优先命中 3D 显示器屏幕内部的按钮或图片；拖过窗口标题栏的话这里只收尾不点击
       if (this.crtDisplaySurface) {
         const screenHits = this.raycaster.intersectObject(this.crtDisplaySurface, false);
         if (screenHits[0]?.uv) {
-          this.crtDisplay.handleClickAtUv(screenHits[0].uv);
+          if (dist <= 6) this.crtDisplay.pointerUpAtUv(screenHits[0].uv);
+          else this.crtDisplay.cancelDrag();
           return;
         }
       }
+      this.crtDisplay.cancelDrag();
+      if (dist > 6) return;
 
       // 命中实体 Power 键
       if (this.crtPowerBtnMesh) {
@@ -1115,6 +1126,14 @@ export class DeskExperience {
     this.cassetteRack?.update(dt);
     this.crtDisplay.update(dt, elapsed);
     this.calculator?.update(dt, elapsed);
+
+    // 贴近屏幕时把泛光收掉：整屏白色窗口会被泛光糊成一片，文字看不清
+    if (this.bloomPass) {
+      const target = this.cameraRig.getMode() === 'monitor' ? 0 : BLOOM_STRENGTH;
+      const next = THREE.MathUtils.lerp(this.bloomPass.strength, target, Math.min(1, dt * 6));
+      this.bloomPass.strength = next;
+      this.bloomPass.enabled = next > 0.004;
+    }
 
     this.composer.render();
   };
