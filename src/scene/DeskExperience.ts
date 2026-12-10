@@ -26,6 +26,8 @@ import { Calculator } from './Calculator';
 
 /** 泛光强度（远离屏幕时）：只给灯泡、烛火、LED 这些高光点加一点光晕 */
 const BLOOM_STRENGTH = 0.22;
+/** 右下角「开启音乐」时，机器里没磁带就装磁带盒里的这一盘（从 0 数第 3 盘 = LO-FI） */
+const SOUND_ON_TAPE = 2;
 
 export interface DeskCallbacks {
   onLoadProgress?: (ratio: number, message: string) => void;
@@ -651,6 +653,34 @@ export class DeskExperience {
 
   public deckAdjustVolume(delta: number): void {
     this.tapeAudio.setVolume(this.tapeAudio.state.volume + delta);
+  }
+
+  /** 现在有没有音乐在响：磁带机在放，而且没静音 */
+  public isSoundOn(): boolean {
+    const s = this.tapeAudio.state;
+    return s.transport === 'play' && !s.muted;
+  }
+
+  /**
+   * 右下角的声音开关：
+   * 开 —— 取消静音；机器里没磁带就装一盘（LO-FI），装了没在放就按下播放键
+   * 关 —— 静音（磁带照常走带）
+   */
+  public setSoundOn(on: boolean): void {
+    this.tapeAudio.unlock(); // 浏览器只认点击回调里的同步调用
+    const s = this.tapeAudio.state;
+    if (!on) {
+      if (!s.muted) this.tapeAudio.toggleMute();
+      return;
+    }
+    if (s.muted) this.tapeAudio.toggleMute();
+    if (s.tape < 0) {
+      // 磁带盒在、那一盘也还在盒里：让它飞进机器；否则至少让声音先响起来
+      if (this.cassetteRack?.isLoadable(SOUND_ON_TAPE)) this.cassetteRack.play(SOUND_ON_TAPE);
+      else this.tapeAudio.loadTape(SOUND_ON_TAPE);
+    } else if (s.transport !== 'play') {
+      this.tapeAudio.press('play');
+    }
   }
 
   private pickDeck(): DeckPick | null {

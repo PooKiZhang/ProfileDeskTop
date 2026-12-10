@@ -525,6 +525,12 @@ export class CassetteRack {
     };
   }
 
+  /** 这一盘现在能不能装进机器（已经装着 / 正在飞进去的就不行） */
+  public isLoadable(index: number): boolean {
+    const target = this.cassettes[index];
+    return !!target && target.state !== 'loaded' && target.state !== 'flying-in';
+  }
+
   /** 点一盘：装进磁带机。原先装着的那盘（或者正在飞进去的那盘）先退出来。 */
   public play(index: number): void {
     const target = this.cassettes[index];

@@ -278,6 +278,67 @@ body,
   color: rgba(239, 233, 220, 0.78);
 }
 
+/* 右下角音乐开关：深色半透明胶囊；开着时描边和文字变暖橙色 */
+.sound-btn {
+  position: fixed;
+  right: 20px;
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  z-index: 20;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 14px 4px;
+  border: 1px solid var(--hud-pill-border);
+  border-radius: 999px;
+  background: var(--hud-pill);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: var(--hud-ink);
+  font-family: var(--hud-font);
+  font-size: 17px;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.sound-btn:hover {
+  background: rgba(20, 18, 24, 0.78);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.sound-btn[aria-pressed="true"] {
+  border-color: #ffb867;
+  color: #ffb867;
+}
+
+.sound-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.sound-icon {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sound-icon .spk {
+  fill: currentColor;
+  stroke: none;
+}
+
+/* 关着显示叉，开着显示声波 */
+.sound-btn[aria-pressed="true"] .spk-x,
+.sound-btn:not([aria-pressed="true"]) .spk-w {
+  display: none;
+}
+
 .window-hint {
   position: fixed;
   top: 68px;
@@ -360,6 +421,32 @@ body,
     min-height: 44px;
     padding: 6px 10px 4px;
     font-size: 18px;
+  }
+
+  /* 手机上音乐开关收成一个圆形图标按钮，底部栏给它让出位置 */
+  .bottom-bar {
+    left: 64px;
+    right: 64px;
+    bottom: 12px;
+  }
+
+  .sound-btn {
+    right: 12px;
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    justify-content: center;
+    border-radius: 50%;
+  }
+
+  .sound-btn span {
+    display: none;
+  }
+
+  .sound-icon {
+    width: 19px;
+    height: 19px;
   }
 }
 

@@ -25,6 +25,8 @@ const deckHud = document.getElementById('deck-hud') as HTMLDivElement;
 const deckHudState = document.getElementById('deck-hud-state') as HTMLSpanElement;
 const deckHudTape = document.getElementById('deck-hud-tape') as HTMLSpanElement;
 const deckHudVol = document.getElementById('deck-hud-vol') as HTMLSpanElement;
+const soundToggleBtn = document.getElementById('sound-toggle') as HTMLButtonElement;
+const soundToggleLabel = document.getElementById('sound-toggle-label') as HTMLSpanElement;
 
 const DECK_STATE_TEXT: Record<string, string> = {
   stop: '■ 已停止',
@@ -77,6 +79,10 @@ const experience = new DeskExperience(canvas, {
     deckHudVol.textContent = state.muted
       ? '已静音'
       : `音量 ${Math.round(state.volume * 100)}%`;
+    // 右下角的声音开关跟着磁带机走：在放且没静音 = 开
+    const soundOn = state.transport === 'play' && !state.muted;
+    soundToggleBtn.setAttribute('aria-pressed', String(soundOn));
+    soundToggleLabel.textContent = soundOn ? '音乐 开' : '音乐 关';
   },
   onProjectLoaded(project) {
     reader.setActiveProject(project);
@@ -155,6 +161,11 @@ dismissHintBtn.addEventListener('click', () => {
 
 returnDeskBtn.addEventListener('click', () => {
   experience.returnToDesk();
+});
+
+// 右下角：静音 / 开启音乐
+soundToggleBtn.addEventListener('click', () => {
+  experience.setSoundOn(!experience.isSoundOn());
 });
 
 document.querySelectorAll<HTMLButtonElement>('[data-action]').forEach((btn) => {
