@@ -21,6 +21,17 @@ const onboardingHint = document.getElementById('onboarding-hint') as HTMLDivElem
 const dismissHintBtn = document.getElementById('dismiss-hint') as HTMLButtonElement;
 const returnDeskBtn = document.getElementById('return-desk-btn') as HTMLButtonElement;
 const windowHint = document.getElementById('window-hint') as HTMLDivElement;
+const deckHud = document.getElementById('deck-hud') as HTMLDivElement;
+const deckHudState = document.getElementById('deck-hud-state') as HTMLSpanElement;
+const deckHudTape = document.getElementById('deck-hud-tape') as HTMLSpanElement;
+const deckHudVol = document.getElementById('deck-hud-vol') as HTMLSpanElement;
+
+const DECK_STATE_TEXT: Record<string, string> = {
+  stop: '■ 已停止',
+  play: '▶ 播放中',
+  rew: '◀◀ 倒带中',
+  ff: '▶▶ 快进中',
+};
 
 const reader = new ProjectReader({
   onSelectTape(projectId) {
@@ -50,12 +61,22 @@ const experience = new DeskExperience(canvas, {
     hoverTooltip.hidden = false;
   },
   onModeChange(mode) {
-    const isCloseView = mode === 'window' || mode === 'monitor' || mode === 'calculator';
+    const isCloseView =
+      mode === 'window' || mode === 'monitor' || mode === 'calculator' || mode === 'deck';
     returnDeskBtn.hidden = !isCloseView;
     windowHint.hidden = mode !== 'window';
+    deckHud.hidden = mode !== 'deck';
     if (mode !== 'desk') {
       onboardingHint.hidden = true;
     }
+  },
+  onDeckStateChange(state, title) {
+    deckHudState.textContent = DECK_STATE_TEXT[state.transport] ?? '';
+    deckHudTape.textContent =
+      state.tape >= 0 ? `SIDE ${state.side === 0 ? 'A' : 'B'} · ${title}` : '没装磁带';
+    deckHudVol.textContent = state.muted
+      ? '已静音'
+      : `音量 ${Math.round(state.volume * 100)}%`;
   },
   onProjectLoaded(project) {
     reader.setActiveProject(project);
@@ -82,6 +103,27 @@ window.addEventListener('keydown', (e) => {
     if (reader.handleEscape()) return;
     if (experience.getCameraMode() !== 'desk') {
       experience.returnToDesk();
+    }
+    return;
+  }
+
+  // 磁带机特写：空格 播放/停止，← 倒带，→ 快进，↑↓ 音量
+  if (experience.getCameraMode() === 'deck' && !reader.hasOpenModal()) {
+    if (e.key === ' ') {
+      e.preventDefault();
+      experience.deckTogglePlay();
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      experience.deckPress('rew');
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      experience.deckPress('ff');
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      experience.deckAdjustVolume(0.05);
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      experience.deckAdjustVolume(-0.05);
     }
     return;
   }

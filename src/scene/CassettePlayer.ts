@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { plateGeometry, ringGeometry, roundedRectShape } from './geom';
+import type { DeckKey, Transport } from '../audio/TapeAudio';
 
 /**
  * 桌面磁带机：照参考项目右下角那台便携卡带机做。
@@ -13,7 +14,9 @@ import { plateGeometry, ringGeometry, roundedRectShape } from './geom';
  *   → 机身正面印白字 "◀◀ REW ■ STOP ▶ PLAY ▶▶ FF" 和
  *     "STEREO CASSETTE PLAYER · AUTO REVERSE"。
  *
- * 纯装饰物件，不参与交互（点击不会飞起来）。
+ * 参考项目那台是纯装饰；这里按键是真的：4 颗键分别管倒带 / 停止 / 播放 / 快进，
+ * 按下会自锁下沉、STOP 弹起全部按键；凸台前沿靠右另加了一枚音量旋钮
+ * （参考项目那台没有音量键，这是为了能调音量补上的）。
  *
  * 坐标约定（local）：原点在机身底面中心，+x 向右，+z 朝人（正面），+y 向上。
  */
@@ -48,6 +51,20 @@ const BUTTON_H = RAISED_H;
 const BUTTON_GAP = 0.0026;
 const BUTTON_COUNT = 4;
 const BUTTON_LEFT_X = -RAISED_W / 2 + 0.003;
+/** 按键自锁时下沉多少 */
+const PRESS_DEPTH = 0.0014;
+/** 按键顺序（和正面印的那排字一致） */
+const BUTTON_KEYS: DeckKey[] = ['rew', 'stop', 'play', 'ff'];
+
+/** 音量旋钮：和按键同一排，靠右 */
+const KNOB_R = 0.0042;
+const KNOB_H = RAISED_H + 0.0028;
+const KNOB_X = RAISED_W / 2 - 0.012;
+const KNOB_Z = RAISED_FRONT_Z + 0.0002 + BUTTON_D / 2;
+
+/** 镜头推近磁带机时的机位（local）：从左前上方俯看，旋钮和按键都点得到 */
+const VIEW_POS: [number, number, number] = [-0.03, 0.19, 0.17];
+const VIEW_TARGET: [number, number, number] = [0.002, 0.014, 0.004];
 
 const BODY_COLOR = 0x213f8c;
 const PANEL_COLOR = 0xf1eee6;
@@ -62,6 +79,14 @@ const TAPE_THICKNESS = 0.012;
 const SLOT_SINK = 0.0022;
 /** 磁带躺平后的朝向：绕 x 轴转 -90°，标签面（+z）朝上、顶边（+y）朝里 */
 const SLOT_QUAT = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+
+/** 鼠标指到磁带机的哪里 */
+export interface DeckPick {
+  /** 指到的控件：4 颗按键之一、旋钮，或者 null（没指到控件） */
+  control: DeckKey | 'knob' | null;
+  /** 是否指在机身上（不含控件） */
+  onBody: boolean;
+}
 
 interface Disposable {
   dispose: () => void;
@@ -106,31 +131,65 @@ function frontLabelTexture(): THREE.CanvasTexture {
   const cy = H / 2;
 
   ctx.font = `700 27px ${FONT_STACK}`;
-  let x = 16;
-  const label = (text: string): void => {
-    ctx.fillText(text, x, cy + 1);
-    x += ctx.measureText(text).width + 24;
+  ctx.textAlign = 'left';
+
+  // 每颗键的字正对着它头顶那颗键（印字贴的宽度和位置与机身一致）
+  const decalW = BODY_W - 0.012;
+  const pxPerMeter = W / decalW;
+  const keyCenter = (i: number): number =>
+    (BUTTON_LEFT_X + BUTTON_W / 2 + i * (BUTTON_W + BUTTON_GAP) + decalW / 2) * pxPerMeter;
+
+  const TRI = 11 * 1.2;
+  const ICON_GAP = 8;
+  /** 图标 + 文字整体居中印在 cx 处 */
+  const labelAt = (
+    cx: number,
+    iconWidth: number,
+    drawIcon: (x: number) => void,
+    text: string
+  ): void => {
+    const total = iconWidth + ICON_GAP + ctx.measureText(text).width;
+    const x = cx - total / 2;
+    drawIcon(x);
+    ctx.fillText(text, x + iconWidth + ICON_GAP, cy + 1);
   };
 
-  x = drawTriangle(ctx, x, cy, -1, 11);
-  x = drawTriangle(ctx, x + 3, cy, -1, 11);
-  x += 8;
-  label('REW');
+  labelAt(
+    keyCenter(0),
+    TRI * 2 + 3,
+    (x) => {
+      drawTriangle(ctx, x, cy, -1, 11);
+      drawTriangle(ctx, x + TRI + 3, cy, -1, 11);
+    },
+    'REW'
+  );
+  labelAt(
+    keyCenter(1),
+    18,
+    (x) => {
+      ctx.fillRect(x, cy - 9, 18, 18);
+    },
+    'STOP'
+  );
+  labelAt(
+    keyCenter(2),
+    TRI,
+    (x) => {
+      drawTriangle(ctx, x, cy, 1, 11);
+    },
+    'PLAY'
+  );
+  labelAt(
+    keyCenter(3),
+    TRI * 2 + 3,
+    (x) => {
+      drawTriangle(ctx, x, cy, 1, 11);
+      drawTriangle(ctx, x + TRI + 3, cy, 1, 11);
+    },
+    'FF'
+  );
 
-  ctx.fillRect(x, cy - 9, 18, 18);
-  x += 26;
-  label('STOP');
-
-  x = drawTriangle(ctx, x, cy, 1, 11);
-  x += 8;
-  label('PLAY');
-
-  x = drawTriangle(ctx, x, cy, 1, 11);
-  x = drawTriangle(ctx, x + 3, cy, 1, 11);
-  x += 8;
-  label('FF');
-
-  ctx.font = `600 19px ${FONT_STACK}`;
+  ctx.font = `600 14px ${FONT_STACK}`;
   ctx.textAlign = 'right';
   ctx.fillText('STEREO CASSETTE PLAYER · AUTO REVERSE', W - 16, cy + 1);
 
@@ -161,6 +220,28 @@ function openLabelTexture(): THREE.CanvasTexture {
   ctx.closePath();
   ctx.fill();
   ctx.fillText('OPEN', 76, 34);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+/** 旋钮旁边那行 "VOL" */
+function volLabelTexture(): THREE.CanvasTexture {
+  const W = 128;
+  const H = 64;
+  const S = 2;
+  const canvas = document.createElement('canvas');
+  canvas.width = W * S;
+  canvas.height = H * S;
+  const ctx = canvas.getContext('2d')!;
+  ctx.scale(S, S);
+  ctx.fillStyle = 'rgba(58,58,62,0.92)';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `700 34px ${FONT_STACK}`;
+  ctx.fillText('VOL', W / 2, H / 2 + 2);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -303,6 +384,16 @@ export class CassettePlayer {
   /** 装进磁带后盖在窗上的那层茶色玻璃 */
   private readonly glass: THREE.Mesh;
   private readonly glassMat: THREE.MeshStandardMaterial;
+  /** 音量旋钮（绕 y 轴转） */
+  private readonly knob = new THREE.Group();
+  /** 拾取用的隐形件：旋钮的命中圆柱、整机的命中盒 */
+  private readonly knobHit: THREE.Mesh;
+  public readonly hit: THREE.Mesh;
+  /** 每颗键自锁的程度（播放 / 倒带 / 快进按下后一直锁着） */
+  private readonly latch = new Float32Array(BUTTON_COUNT);
+  /** 每颗键瞬时按下的程度（STOP 键按一下就弹起来） */
+  private readonly tap = new Float32Array(BUTTON_COUNT);
+  private readonly press = new Float32Array(BUTTON_COUNT);
 
   constructor(options: { shadows?: boolean } = {}) {
     const shadows = options.shadows ?? true;
@@ -475,6 +566,55 @@ export class CassettePlayer {
     this.glass.castShadow = false;
     this.glass.visible = false;
 
+    // 音量旋钮：蓝色小圆柱，顶上一道白色刻线
+    const knobMat = track(
+      new THREE.MeshStandardMaterial({ color: BODY_COLOR, roughness: 0.36, metalness: 0.1 })
+    );
+    this.knob.position.set(KNOB_X, shelfTop, KNOB_Z);
+    this.group.add(this.knob);
+    const knobBody = new THREE.Mesh(
+      track(new THREE.CylinderGeometry(KNOB_R * 0.93, KNOB_R, KNOB_H, 40)),
+      knobMat
+    );
+    knobBody.position.y = KNOB_H / 2;
+    knobBody.castShadow = shadows;
+    knobBody.receiveShadow = shadows;
+    this.knob.add(knobBody);
+    const mark = new THREE.Mesh(
+      track(new THREE.BoxGeometry(0.0008, 0.0005, KNOB_R * 0.78)),
+      track(new THREE.MeshStandardMaterial({ color: PANEL_COLOR, roughness: 0.5 }))
+    );
+    // 刻线在旋钮顶面靠里的半边：旋钮转 0° 时指向 12 点方向
+    mark.position.set(0, KNOB_H + 0.0001, -KNOB_R * 0.5);
+    this.knob.add(mark);
+
+    decal(
+      0.0092,
+      0.0046,
+      track(volLabelTexture()),
+      KNOB_X - 0.0108,
+      raisedTop + 0.0002,
+      KNOB_Z,
+      true
+    );
+
+    // 隐形命中件：旋钮周围放宽一圈，整机一个盒子（顶面略低于凸台，免得和按键抢命中）
+    const hitMat = track(new THREE.MeshBasicMaterial());
+    this.knobHit = new THREE.Mesh(
+      track(new THREE.CylinderGeometry(0.0068, 0.0068, KNOB_H + 0.003, 16)),
+      hitMat
+    );
+    this.knobHit.position.set(KNOB_X, shelfTop + (KNOB_H + 0.003) / 2, KNOB_Z);
+    this.knobHit.visible = false;
+    this.group.add(this.knobHit);
+
+    const bodyHitH = BODY_H + SHELF_H + RAISED_H - 0.0006;
+    this.hit = new THREE.Mesh(track(new THREE.BoxGeometry(BODY_W, bodyHitH, BODY_D)), hitMat);
+    this.hit.name = 'cassette_player';
+    this.hit.position.y = bodyHitH / 2;
+    this.hit.visible = false;
+    this.group.add(this.hit);
+
     // 左侧窄边上竖着印的小字
     decal(
       0.004,
@@ -508,14 +648,64 @@ export class CassettePlayer {
   }
 
   /**
-   * 磁带装进窗里的程度（0 = 空，1 = 装好）：茶色玻璃浮出来、PLAY 键按下去。
+   * 磁带装进窗里的程度（0 = 空，1 = 装好）：茶色玻璃浮出来。
    */
   public setLoaded(amount: number): void {
     const a = THREE.MathUtils.clamp(amount, 0, 1);
     this.glass.visible = a > 0.01;
     this.glassMat.opacity = 0.4 * a;
-    const play = this.buttons[2];
-    if (play) play.position.y = this.buttonBaseY - 0.0014 * a;
+  }
+
+  /** 走带状态：对应的那颗键自锁下沉；STOP 让所有键弹起来（STOP 键自己按一下就回弹） */
+  public setTransport(transport: Transport): void {
+    for (let i = 0; i < BUTTON_COUNT; i++) {
+      this.latch[i] = BUTTON_KEYS[i] === transport ? 1 : 0;
+    }
+    if (transport === 'stop') this.tap[BUTTON_KEYS.indexOf('stop')] = 1;
+  }
+
+  /** 音量旋钮的指向：0% 在 7 点钟方向，100% 在 5 点钟方向，顺时针扫 270° */
+  public setVolume(volume: number, muted: boolean): void {
+    const v = muted ? 0 : THREE.MathUtils.clamp(volume, 0, 1);
+    this.knob.rotation.y = -THREE.MathUtils.degToRad(210 + 270 * v);
+  }
+
+  public update(dt: number): void {
+    const k = 1 - Math.exp(-dt * 30);
+    for (let i = 0; i < BUTTON_COUNT; i++) {
+      this.tap[i] = Math.max(0, this.tap[i] - dt * 5);
+      const target = Math.max(this.latch[i], this.tap[i]);
+      this.press[i] += (target - this.press[i]) * k;
+      this.buttons[i].position.y = this.buttonBaseY - PRESS_DEPTH * this.press[i];
+    }
+  }
+
+  /** 鼠标射线指到了哪里 */
+  public pick(raycaster: THREE.Raycaster): DeckPick {
+    const hit = raycaster.intersectObjects([...this.buttons, this.knobHit], false)[0];
+    if (hit) {
+      const index = this.buttons.indexOf(hit.object as THREE.Mesh);
+      return { control: index >= 0 ? BUTTON_KEYS[index] : 'knob', onBody: true };
+    }
+    return { control: null, onBody: raycaster.intersectObject(this.hit, false).length > 0 };
+  }
+
+  /**
+   * 镜头推近磁带机时的机位（世界坐标）：相机从左前上方俯看，按键和旋钮都点得到。
+   */
+  public getFocusPose(): { position: THREE.Vector3; target: THREE.Vector3; distance: number } {
+    this.group.updateWorldMatrix(true, false);
+    const scale = this.group.scale.x;
+    const position = new THREE.Vector3(...VIEW_POS).multiplyScalar(scale);
+    const target = new THREE.Vector3(...VIEW_TARGET).multiplyScalar(scale);
+    this.group.localToWorld(position);
+    this.group.localToWorld(target);
+    return { position, target, distance: position.distanceTo(target) };
+  }
+
+  /** 磁带机在画面里占多宽（含两侧留白），用来换算特写时的镜头视角 */
+  public getFocusHalfWidth(): number {
+    return 0.088 * this.group.scale.x;
   }
 
   /**

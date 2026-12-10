@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { SITE_CONFIG } from '../config/siteConfig';
 
-export type CameraMode = 'desk' | 'window' | 'monitor' | 'calculator';
+export type CameraMode = 'desk' | 'window' | 'monitor' | 'calculator' | 'deck';
 
 interface OrbitLimits {
   minDist: number;
@@ -25,6 +25,10 @@ export class CameraRig {
   private readonly windowTarget = new THREE.Vector3(...SITE_CONFIG.camera.windowTarget);
   private readonly calcPos = new THREE.Vector3();
   private readonly calcTarget = new THREE.Vector3();
+  private readonly deckPos = new THREE.Vector3();
+  private readonly deckTarget = new THREE.Vector3();
+  /** 磁带机特写：机器在画面里占多宽（半宽），换算视角用 */
+  private deckHalfWidth = 0.09;
 
   private currentPos = new THREE.Vector3().copy(this.deskPos);
   private currentTarget = new THREE.Vector3().copy(this.deskTarget);
@@ -182,6 +186,9 @@ export class CameraRig {
     if (this.mode === 'monitor') {
       this.targetFov = this.getMonitorFov();
       if (this.transitionProgress >= 1) this.camera.fov = this.targetFov;
+    } else if (this.mode === 'deck') {
+      this.targetFov = this.getDeckFov();
+      if (this.transitionProgress >= 1) this.camera.fov = this.targetFov;
     } else if (this.transitionProgress >= 1) {
       // 竖屏手机上保持横向视野不丢：按宽高比换算出更大的垂直 FOV，否则只能看到桌子中间一小块
       this.targetFov = this.mode === 'desk' ? this.deskFov : SITE_CONFIG.camera.windowFov;
@@ -304,6 +311,31 @@ export class CameraRig {
     this.onModeChange?.('calculator');
   }
 
+  /**
+   * 磁带机特写：机位由调用方按磁带机的世界坐标算好传进来；
+   * 视角按「机器在画面里占多宽」换算，竖屏也不会把机器裁掉。
+   */
+  public goToDeck(pos: THREE.Vector3, target: THREE.Vector3, halfWidth: number, duration = 0.85): void {
+    if (this.mode === 'deck') return;
+    this.mode = 'deck';
+    this.isDraggingDesk = false;
+    this.isDraggingWindow = false;
+    this.useWindowArc = false;
+    this.deckPos.copy(pos);
+    this.deckTarget.copy(target);
+    this.deckHalfWidth = halfWidth;
+    this.startTransition(pos, target, this.getDeckFov(), duration);
+    this.onModeChange?.('deck');
+  }
+
+  private getDeckFov(): number {
+    const distance = this.deckPos.distanceTo(this.deckTarget);
+    const fit = THREE.MathUtils.radToDeg(
+      2 * Math.atan(this.deckHalfWidth / (distance * Math.max(this.camera.aspect, 0.3)))
+    );
+    return THREE.MathUtils.clamp(fit, 30, 72);
+  }
+
   public goToMonitor(): void {
     if (this.mode === 'monitor') return;
     this.mode = 'monitor';
@@ -401,6 +433,9 @@ export class CameraRig {
     } else if (this.mode === 'calculator') {
       this.currentPos.lerp(this.calcPos, Math.min(1, dt * 7));
       this.currentTarget.lerp(this.calcTarget, Math.min(1, dt * 7));
+    } else if (this.mode === 'deck') {
+      this.currentPos.lerp(this.deckPos, Math.min(1, dt * 7));
+      this.currentTarget.lerp(this.deckTarget, Math.min(1, dt * 7));
     } else if (this.mode === 'window') {
       this.currentPos.lerp(this.windowPos, Math.min(1, dt * 6));
       const radius = 2.4;

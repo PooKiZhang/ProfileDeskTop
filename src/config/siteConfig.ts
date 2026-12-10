@@ -14,7 +14,10 @@ export interface InteractiveTargetMeta {
     | 'cd'
     | 'tv'
     | 'calculator'
-    | 'penholder';
+    | 'penholder'
+    | 'deck'
+    | 'deck_button'
+    | 'deck_knob';
   projectId?: string;
 }
 
@@ -28,6 +31,11 @@ export const INTERACTIVE_META: Record<string, InteractiveTargetMeta> = {
     id: 'calculator_body',
     label: '拿起来算点东西',
     action: 'calculator',
+  },
+  cassette_player: {
+    id: 'cassette_player',
+    label: '靠近看看这台磁带机',
+    action: 'deck',
   },
   decor_pen_holder: {
     id: 'decor_pen_holder',
@@ -140,6 +148,14 @@ export const INTERACTIVE_META: Record<string, InteractiveTargetMeta> = {
     label: 'CD 唱片机（阶段三）',
     action: 'cd',
   },
+};
+
+/** 磁带机特写里 4 颗按键的悬停提示 */
+export const DECK_BUTTON_META: Record<'rew' | 'stop' | 'play' | 'ff', InteractiveTargetMeta> = {
+  rew: { id: 'deck_rew', label: '倒带 ◀◀', action: 'deck_button' },
+  stop: { id: 'deck_stop', label: '停止 ■', action: 'deck_button' },
+  play: { id: 'deck_play', label: '播放 ▶', action: 'deck_button' },
+  ff: { id: 'deck_ff', label: '快进 ▶▶', action: 'deck_button' },
 };
 
 export const SITE_CONFIG = {

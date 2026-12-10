@@ -255,7 +255,54 @@ body,
   pointer-events: none;
 }
 
+/* 磁带机特写状态条 */
+.deck-hud {
+  position: fixed;
+  top: 68px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: calc(100vw - 24px);
+  padding: 7px 16px;
+  border-radius: 999px;
+  background: rgba(24, 19, 14, 0.66);
+  color: #faf5ec;
+  font-size: 12.5px;
+  white-space: nowrap;
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+}
+
+.deck-hud[hidden] {
+  display: none;
+}
+
+.deck-hud-state {
+  font-weight: 600;
+  color: #ffd9a0;
+}
+
+.deck-hud-tape {
+  font-variant-numeric: tabular-nums;
+}
+
+.deck-hud-keys {
+  opacity: 0.62;
+}
+
 @media (max-width: 640px) {
+  .deck-hud {
+    gap: 10px;
+    font-size: 12px;
+  }
+
+  .deck-hud-keys {
+    display: none;
+  }
+
   .top-nav {
     top: 12px;
     left: 12px;

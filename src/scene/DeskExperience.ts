@@ -7,7 +7,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { BokehPass } from 'three/examples/jsm/postprocessing/BokehPass.js';
-import { INTERACTIVE_META, type InteractiveTargetMeta } from '../config/siteConfig';
+import { DECK_BUTTON_META, INTERACTIVE_META, type InteractiveTargetMeta } from '../config/siteConfig';
 import { detectQuality, type QualitySettings } from '../config/quality';
 import { type ProjectItem } from '../config/projects';
 import { CameraRig, type CameraMode } from './CameraRig';
@@ -19,8 +19,9 @@ import { addDeskBooks, addPenHolder, type PenHolder } from './DeskDecor';
 import { buildMacClassic, type MacClassicParts } from './MacClassicModel';
 import { KeycapRig } from './KeycapRig';
 import { addRetroMouse, type RetroMouse } from './RetroMouse';
-import { addCassettePlayer, type CassettePlayer } from './CassettePlayer';
+import { addCassettePlayer, type CassettePlayer, type DeckPick } from './CassettePlayer';
 import { addCassetteRack, type CassetteRack } from './CassetteRack';
+import { TapeAudio, type DeckKey, type TapeState } from '../audio/TapeAudio';
 import { Calculator } from './Calculator';
 
 export interface DeskCallbacks {
@@ -35,6 +36,8 @@ export interface DeskCallbacks {
   onProjectEjected?: () => void;
   onExpandProject?: (project: ProjectItem) => void;
   onZoomImage?: (src: string, caption: string) => void;
+  /** 磁带机的走带状态变了（播放 / 停止 / 倒带 / 快进 / 音量 / 换带） */
+  onDeckStateChange?: (state: TapeState, title: string) => void;
 }
 
 export class DeskExperience {
@@ -55,6 +58,13 @@ export class DeskExperience {
   private calcFocused = false;
   /** 计算器飞到镜头前时补的一盏柔和补光，否则逆光下机身发灰 */
   private calcFillLight: THREE.PointLight | null = null;
+  /** 磁带机的声音与走带状态 */
+  private readonly tapeAudio: TapeAudio;
+  private deckFocused = false;
+  /** 磁带机特写时补的一盏柔和补光：桌面右后角偏暗，按键和旋钮要看得清 */
+  private deckFillLight: THREE.PointLight | null = null;
+  /** 正在拖动音量旋钮 */
+  private knobDrag: { x: number; y: number; start: number; moved: boolean } | null = null;
   private readonly scene: THREE.Scene;
   private readonly cameraRig: CameraRig;
   private readonly windowView: WindowView;
@@ -151,6 +161,17 @@ export class DeskExperience {
     this.calcFillLight.visible = false;
     this.scene.add(this.calcFillLight);
 
+    this.deckFillLight = new THREE.PointLight(0xfff1dc, 0, 1.6, 2);
+    this.deckFillLight.visible = false;
+    this.scene.add(this.deckFillLight);
+
+    // 磁带机：声音、走带位置都在这里；按键和旋钮只是它的"手"
+    this.tapeAudio = new TapeAudio((state) => {
+      this.cassettePlayer?.setTransport(state.transport);
+      this.cassettePlayer?.setVolume(state.volume, state.muted);
+      this.callbacks.onDeckStateChange?.(state, this.tapeAudio.tapeTitle);
+    });
+
     this.crtDisplay = new CrtDisplayRenderer({
       onSelectTape: (projectId) => this.selectProjectTape(projectId),
       onEjectTape: () => this.ejectProjectTape(),
@@ -163,6 +184,7 @@ export class DeskExperience {
     if (new URLSearchParams(window.location.search).has('debug')) {
       (window as unknown as Record<string, unknown>).__crt = this.crtDisplay;
       (window as unknown as Record<string, unknown>).__desk = this;
+      (window as unknown as Record<string, unknown>).__tape = this.tapeAudio;
       (window as unknown as Record<string, unknown>).__calcLog = [];
       // 把某个键投影成屏幕坐标，验收脚本据此做真实鼠标点击
       (window as unknown as Record<string, unknown>).__calcKeyPos = (id: string) => {
@@ -296,10 +318,20 @@ export class DeskExperience {
         this.cassettePlayer = addCassettePlayer(this.scene, root, {
           shadows: this.quality.shadows,
         });
-        // 磁带机旁边那只磁带盒：悬停摊开，点一盘就装进磁带机
+        // 磁带机：点它镜头会推近；4 颗按键和音量旋钮在特写里可以操作
         if (this.cassettePlayer) {
+          this.interactiveObjects.push(this.cassettePlayer.hit);
+          const deckState = this.tapeAudio.state;
+          this.cassettePlayer.setVolume(deckState.volume, deckState.muted);
+          // 磁带机旁边那只磁带盒：悬停摊开，点一盘就装进磁带机
           this.cassetteRack = addCassetteRack(this.scene, root, this.cassettePlayer, {
             shadows: this.quality.shadows,
+            onLoaded: (index) => this.tapeAudio.loadTape(index),
+            onEjected: () => this.tapeAudio.ejectTape(),
+            getTransport: () => ({
+              speed: this.tapeAudio.speed,
+              left: this.tapeAudio.leftFraction,
+            }),
           });
         }
 
@@ -556,7 +588,90 @@ export class DeskExperience {
       this.exitCalculator();
       return;
     }
+    if (this.deckFocused) {
+      this.exitDeck();
+      return;
+    }
     this.cameraRig.returnToDesk();
+  }
+
+  public isDeckFocused(): boolean {
+    return this.deckFocused;
+  }
+
+  /** 点桌上的磁带机：镜头推近到磁带机，背景开景深虚化 */
+  public focusDeck(): void {
+    if (!this.cassettePlayer || this.deckFocused) return;
+    if (this.calcFocused) this.exitCalculator();
+    const pose = this.cassettePlayer.getFocusPose();
+    this.deckFocused = true;
+    this.cameraRig.goToDeck(
+      pose.position,
+      pose.target,
+      this.cassettePlayer.getFocusHalfWidth(),
+      0.85
+    );
+
+    if (this.deckFillLight) {
+      this.deckFillLight.position.copy(pose.position).add(new THREE.Vector3(-0.06, 0.1, 0.04));
+      this.deckFillLight.intensity = 0.15;
+      this.deckFillLight.visible = true;
+    }
+    if (this.bokehPass) {
+      this.bokehPass.enabled = true;
+      this.bokehPass.materialBokeh.uniforms['focus'].value = pose.distance;
+      this.bokehPass.materialBokeh.uniforms['aperture'].value = 0.006;
+    }
+    this.clearHover(window.innerWidth / 2, window.innerHeight / 2);
+  }
+
+  /** 点空白处 / Esc：镜头退回书桌，景深关掉（磁带机照常在放） */
+  public exitDeck(): void {
+    if (!this.deckFocused) return;
+    this.deckFocused = false;
+    this.knobDrag = null;
+    if (this.bokehPass) this.bokehPass.enabled = false;
+    if (this.deckFillLight) {
+      this.deckFillLight.visible = false;
+      this.deckFillLight.intensity = 0;
+    }
+    this.clearHover(window.innerWidth / 2, window.innerHeight / 2);
+    this.cameraRig.returnToDesk();
+  }
+
+  /** 键盘快捷键：空格 播放/停止，← 倒带，→ 快进，↑↓ 音量 */
+  public deckPress(key: DeckKey): void {
+    this.tapeAudio.press(key);
+  }
+
+  public deckTogglePlay(): void {
+    this.tapeAudio.press(this.tapeAudio.state.transport === 'play' ? 'stop' : 'play');
+  }
+
+  public deckAdjustVolume(delta: number): void {
+    this.tapeAudio.setVolume(this.tapeAudio.state.volume + delta);
+  }
+
+  private pickDeck(): DeckPick | null {
+    if (!this.cassettePlayer) return null;
+    this.raycaster.setFromCamera(this.pointer, this.cameraRig.camera);
+    return this.cassettePlayer.pick(this.raycaster);
+  }
+
+  private setDeckHover(control: DeckPick['control'], x: number, y: number): void {
+    let meta: InteractiveTargetMeta | null = null;
+    if (control === 'knob') {
+      const state = this.tapeAudio.state;
+      meta = {
+        id: 'deck_volume',
+        label: `音量 ${Math.round(state.volume * 100)}%${state.muted ? '（已静音）' : ''} · 上下拖动`,
+        action: 'deck_knob',
+      };
+    } else if (control) {
+      meta = DECK_BUTTON_META[control];
+    }
+    this.hoveredMeta = meta;
+    this.callbacks.onHoverChange?.(meta, x, y);
   }
 
   public isCalculatorFocused(): boolean {
@@ -644,6 +759,15 @@ export class DeskExperience {
   };
 
   private handleWheel = (e: WheelEvent): void => {
+    if (this.deckFocused) {
+      e.preventDefault();
+      // 滚轮停在旋钮上：调音量
+      if (this.pickDeck()?.control === 'knob') {
+        this.tapeAudio.setVolume(this.tapeAudio.state.volume - e.deltaY * 0.0008);
+        this.setDeckHover('knob', e.clientX, e.clientY);
+      }
+      return;
+    }
     if (this.calcFocused) {
       e.preventDefault();
       return;
@@ -671,15 +795,37 @@ export class DeskExperience {
     }
   };
 
-  private handlePointerMove = (e: PointerEvent): void => {
+  /** 把鼠标 / 手指位置换算成画布上的归一化坐标（触屏点按没有 pointermove，得在这里补上） */
+  private updatePointer(e: PointerEvent | WheelEvent): void {
     const rect = this.canvas.getBoundingClientRect();
     const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     const ny = -((e.clientY - rect.top) / rect.height) * 2 + 1;
     this.pointer.set(nx, ny);
     this.cameraRig.setPointerNormalized(nx, ny);
+  }
+
+  private handlePointerMove = (e: PointerEvent): void => {
+    this.updatePointer(e);
 
     const mode = this.cameraRig.getMode();
     if (this.calcFocused || mode !== 'desk') this.cassetteRack?.setHover(false, null);
+
+    if (this.deckFocused) {
+      if (this.knobDrag) {
+        const drag = this.knobDrag;
+        const dx = e.clientX - drag.x;
+        const dy = e.clientY - drag.y;
+        if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+        // 往上 / 往右拖是调大
+        this.tapeAudio.setVolume(drag.start + (dx - dy) / 170);
+        this.setDeckHover('knob', e.clientX, e.clientY);
+        return;
+      }
+      const pick = this.pickDeck();
+      this.canvas.style.cursor = pick?.control ? 'pointer' : 'default';
+      this.setDeckHover(pick?.control ?? null, e.clientX, e.clientY);
+      return;
+    }
 
     if (this.calcFocused) {
       const buttonId = this.pickCalculatorButton();
@@ -789,10 +935,29 @@ export class DeskExperience {
 
   private handlePointerLeave = (): void => {
     this.cassetteRack?.setHover(false, null);
+    if (this.deckFocused && !this.knobDrag) {
+      this.hoveredMeta = null;
+      this.callbacks.onHoverChange?.(null, 0, 0);
+    }
   };
 
   private handlePointerDown = (e: PointerEvent): void => {
     this.pointerDownPos = { x: e.clientX, y: e.clientY };
+    this.updatePointer(e);
+    if (this.deckFocused) {
+      // 按住旋钮开始拖：上下拖调音量，单纯点一下是静音
+      if (this.pickDeck()?.control === 'knob') {
+        this.knobDrag = {
+          x: e.clientX,
+          y: e.clientY,
+          start: this.tapeAudio.state.volume,
+          moved: false,
+        };
+        this.canvas.setPointerCapture?.(e.pointerId);
+        this.canvas.style.cursor = 'ns-resize';
+      }
+      return;
+    }
     if (this.calcFocused) return;
     const mode = this.cameraRig.getMode();
     if (mode === 'window') {
@@ -808,6 +973,32 @@ export class DeskExperience {
 
   private handlePointerUp = (e: PointerEvent): void => {
     const mode = this.cameraRig.getMode();
+    this.updatePointer(e);
+
+    if (this.deckFocused) {
+      if (this.knobDrag) {
+        const moved = this.knobDrag.moved;
+        this.knobDrag = null;
+        if (this.canvas.hasPointerCapture?.(e.pointerId)) {
+          this.canvas.releasePointerCapture(e.pointerId);
+        }
+        if (!moved) this.tapeAudio.toggleMute();
+        this.canvas.style.cursor = 'pointer';
+        return;
+      }
+      const dist = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
+      if (dist > 6) return;
+      const pick = this.pickDeck();
+      if (pick?.control === 'knob') return;
+      if (pick?.control) {
+        this.tapeAudio.press(pick.control);
+        return;
+      }
+      // 点在机身上不退出，只有点背景才退回书桌
+      if (pick?.onBody) return;
+      this.exitDeck();
+      return;
+    }
 
     if (this.calcFocused) {
       const dist = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
@@ -867,9 +1058,12 @@ export class DeskExperience {
     const hits = this.raycaster.intersectObjects(this.interactiveObjects, false);
     const hit = hits[0]?.object;
     if (!hit) {
-      // 没点到别的物件：看看是不是点中了磁带盒里的某盘磁带
+      // 没点到别的物件：看看是不是点中了磁带盒里的某盘磁带（这次点击同时放行音频）
       const rackPick = this.cassetteRack?.pick(this.raycaster);
-      if (rackPick && rackPick.index !== null) this.cassetteRack?.play(rackPick.index);
+      if (rackPick && rackPick.index !== null) {
+        this.tapeAudio.unlock();
+        this.cassetteRack?.play(rackPick.index);
+      }
       return;
     }
 
@@ -896,6 +1090,9 @@ export class DeskExperience {
       this.focusCalculator();
     } else if (meta.action === 'penholder') {
       this.penHolder?.shake();
+    } else if (meta.action === 'deck') {
+      this.clearHover(e.clientX, e.clientY);
+      this.focusDeck();
     } else if (meta.action === 'tape' && meta.projectId) {
       this.clearHover(e.clientX, e.clientY);
       this.selectProjectTape(meta.projectId);
@@ -913,6 +1110,8 @@ export class DeskExperience {
     this.tapeDeck.update(dt);
     this.keycapRig?.update(dt);
     this.penHolder?.update(dt);
+    this.tapeAudio.update();
+    this.cassettePlayer?.update(dt);
     this.cassetteRack?.update(dt);
     this.crtDisplay.update(dt, elapsed);
     this.calculator?.update(dt, elapsed);
@@ -934,6 +1133,7 @@ export class DeskExperience {
     this.keycapRig?.dispose();
     this.retroMouse?.dispose();
     this.retroMouse = null;
+    this.tapeAudio.dispose();
     this.cassetteRack?.dispose();
     this.cassetteRack = null;
     this.cassettePlayer?.dispose();

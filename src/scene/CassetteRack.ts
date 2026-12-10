@@ -11,7 +11,7 @@ import type { InteractiveTargetMeta } from '../config/siteConfig';
  *   - 鼠标移到盒子上：5 盘磁带一起升起来、沿盒子排开、转过来露出标签（摊开）
  *   - 指到其中一盘：那盘再往外探出来一截，整张标签都看得清
  *   - 点一盘：它飞到磁带机上方、翻平、落进磁带窗；窗上浮出一层茶色玻璃，
- *     PLAY 键按下去，两个带盘开始转
+ *     磁带机开始放这盘带子（带盘转多快、磁带卷谁胖谁瘦，都由磁带机的走带状态决定）
  *   - 再点另一盘：原先那盘飞回盒子，新的一盘装进去
  *
  * 坐标约定（盒子自己的 local）：原点在盒子底面中心，+x 沿着盒子长边（磁带排开的方向），
@@ -50,6 +50,26 @@ const FLY_IN = 1.0;
 const FLY_OUT = 0.85;
 /** 飞进磁带机时，先在窗上方悬停一下再落下去 */
 const HOVER_HEIGHT = 0.055;
+
+/** 带盘上的磁带卷：满盘 / 空盘时的半径（米） */
+const PACK_MAX = 0.0094;
+const PACK_MIN = 0.0056;
+/** 正常播放时带子走多快（只影响带盘转得多快，和声音无关） */
+const TAPE_SPEED = 0.026;
+
+/** 磁带卷半径：left 是这只带盘上还剩多少带（0..1） */
+const packRadius = (left: number): number =>
+  Math.sqrt(PACK_MIN * PACK_MIN + left * (PACK_MAX * PACK_MAX - PACK_MIN * PACK_MIN));
+
+export interface CassetteRackOptions {
+  shadows?: boolean;
+  /** 某盘磁带落进磁带机了 */
+  onLoaded?: (index: number) => void;
+  /** 某盘磁带从磁带机里退出来了 */
+  onEjected?: (index: number) => void;
+  /** 磁带机当前的走带速度与左盘余量（每帧问一次） */
+  getTransport?: () => { speed: number; left: number };
+}
 
 const FONT_STACK = '"Helvetica Neue", Helvetica, Arial, sans-serif';
 
@@ -90,6 +110,7 @@ interface Shared {
   windowGeo: THREE.BufferGeometry;
   trapGeo: THREE.BufferGeometry;
   hubGeo: THREE.BufferGeometry;
+  packGeo: THREE.BufferGeometry;
   toothGeo: THREE.BufferGeometry;
   holeGeo: THREE.BufferGeometry;
   screwGeo: THREE.BufferGeometry;
@@ -230,6 +251,10 @@ class Cassette {
 
   private readonly reelL = new THREE.Group();
   private readonly reelR = new THREE.Group();
+  private readonly packL: THREE.Mesh;
+  private readonly packR: THREE.Mesh;
+  /** 左边带盘上还剩多少带（0..1）：没拆封的磁带左边是满的 */
+  public left = 1;
 
   constructor(
     public readonly index: number,
@@ -265,8 +290,10 @@ class Cassette {
     // 两个带盘：左边供带、右边收带
     this.reelL.position.set(-0.021, -0.009, front + 0.0004);
     this.reelR.position.set(0.021, -0.009, front + 0.0004);
-    this.fillReel(this.reelL, 0.0092, shared, track);
-    this.fillReel(this.reelR, 0.0068, shared, track);
+    this.packL = this.fillReel(this.reelL, shared);
+    this.packR = this.fillReel(this.reelR, shared);
+    this.packL.scale.set(1, 1, 1);
+    this.packR.scale.set(PACK_MIN / PACK_MAX, PACK_MIN / PACK_MAX, 1);
     this.group.add(this.reelL, this.reelR);
 
     // 底部梯形 + 定位孔
@@ -303,18 +330,9 @@ class Cassette {
     this.group.add(spine);
   }
 
-  private fillReel(
-    reel: THREE.Group,
-    packRadius: number,
-    shared: Shared,
-    track: <T extends Disposable>(item: T) => T
-  ): void {
-    // 磁带卷
-    const pack = new THREE.Mesh(
-      track(new THREE.CylinderGeometry(packRadius, packRadius, 0.0005, 28)),
-      shared.packMat
-    );
-    pack.rotation.x = Math.PI / 2;
+  private fillReel(reel: THREE.Group, shared: Shared): THREE.Mesh {
+    // 磁带卷（按满盘做，靠缩放变胖变瘦）
+    const pack = new THREE.Mesh(shared.packGeo, shared.packMat);
     reel.add(pack);
     // 轮毂
     const hub = new THREE.Mesh(shared.hubGeo, shared.hubMat);
@@ -328,12 +346,26 @@ class Cassette {
       tooth.rotation.z = a;
       reel.add(tooth);
     }
+    return pack;
   }
 
-  /** 装进磁带机后：两个带盘转起来 */
-  public spin(dt: number): void {
-    this.reelL.rotation.z -= dt * 2.4;
-    this.reelR.rotation.z -= dt * 3.3;
+  /**
+   * 带盘：speed 是带符号的走带速度（1 = 正常播放，7 = 快进，-7 = 倒带，0 = 停），
+   * left 是左边带盘上还剩多少带。带子从左盘抽出来绕到右盘，
+   * 所以磁带卷一瘦一胖，转速也一快一慢。
+   */
+  public drive(dt: number, speed: number, left: number): void {
+    this.left = left;
+    const k = 1 - Math.exp(-dt * 7);
+    const rL = packRadius(left);
+    const rR = packRadius(1 - left);
+    const sL = this.packL.scale.x + (rL / PACK_MAX - this.packL.scale.x) * k;
+    const sR = this.packR.scale.x + (rR / PACK_MAX - this.packR.scale.x) * k;
+    this.packL.scale.set(sL, sL, 1);
+    this.packR.scale.set(sR, sR, 1);
+    if (speed === 0) return;
+    this.reelL.rotation.z += (dt * speed * TAPE_SPEED) / rL;
+    this.reelR.rotation.z += (dt * speed * TAPE_SPEED) / rR;
   }
 }
 
@@ -343,6 +375,7 @@ export class CassetteRack {
   private readonly cassettes: Cassette[] = [];
   private readonly hitBox: THREE.Mesh;
   private readonly deck: CassettePlayer;
+  private readonly options: CassetteRackOptions;
   private readonly disposables: Disposable[] = [];
 
   private hover = false;
@@ -369,9 +402,10 @@ export class CassetteRack {
   private readonly tmpQuat = new THREE.Quaternion();
   private readonly tmpQuat2 = new THREE.Quaternion();
 
-  constructor(deck: CassettePlayer, options: { shadows?: boolean } = {}) {
+  constructor(deck: CassettePlayer, options: CassetteRackOptions = {}) {
     const shadows = options.shadows ?? true;
     this.deck = deck;
+    this.options = options;
     this.group.name = 'cassette_rack_rig';
 
     const track = <T extends Disposable>(item: T): T => {
@@ -394,6 +428,8 @@ export class CassetteRack {
     windowGeo.rotateX(Math.PI / 2);
     const hubGeo = new THREE.CylinderGeometry(0.0042, 0.0042, 0.001, 20);
     hubGeo.rotateX(Math.PI / 2);
+    const packGeo = new THREE.CylinderGeometry(PACK_MAX, PACK_MAX, 0.0005, 32);
+    packGeo.rotateX(Math.PI / 2);
     const holeGeo = new THREE.CylinderGeometry(0.0017, 0.0017, 0.0003, 14);
     holeGeo.rotateX(Math.PI / 2);
     const screwGeo = new THREE.CylinderGeometry(0.0011, 0.0011, 0.0003, 10);
@@ -405,6 +441,7 @@ export class CassetteRack {
       windowGeo: track(windowGeo),
       trapGeo: track(trapGeometry()),
       hubGeo: track(hubGeo),
+      packGeo: track(packGeo),
       toothGeo: track(new THREE.BoxGeometry(0.0026, 0.0012, 0.001)),
       holeGeo: track(holeGeo),
       screwGeo: track(screwGeo),
@@ -493,7 +530,10 @@ export class CassetteRack {
     const target = this.cassettes[index];
     if (!target || target.state === 'loaded' || target.state === 'flying-in') return;
     for (const c of this.cassettes) {
-      if (c !== target && (c.state === 'loaded' || c.state === 'flying-in')) this.startFlight(c, 'out');
+      if (c !== target && (c.state === 'loaded' || c.state === 'flying-in')) {
+        this.startFlight(c, 'out');
+        this.options.onEjected?.(c.index);
+      }
     }
     this.startFlight(target, 'in');
   }
@@ -536,6 +576,7 @@ export class CassetteRack {
         c.flight = null;
         g.position.copy(this.slotPos);
         g.quaternion.copy(this.slotQuat);
+        this.options.onLoaded?.(c.index);
       }
       return;
     }
@@ -560,6 +601,7 @@ export class CassetteRack {
 
   public update(dt: number): void {
     const k = (rate: number): number => 1 - Math.exp(-dt * rate);
+    const transport = this.options.getTransport?.() ?? null;
     let loaded = false;
     let spreadSum = 0;
 
@@ -580,11 +622,13 @@ export class CassetteRack {
         }
         c.group.position.lerp(this.tmpPos, k(18));
         c.group.quaternion.slerp(this.tmpQuat, k(18));
+        c.drive(dt, 0, c.left);
       } else if (c.state === 'flying-in' || c.state === 'flying-out') {
         this.advanceFlight(c, dt);
+        c.drive(dt, 0, c.left);
       } else {
         loaded = true;
-        c.spin(dt);
+        c.drive(dt, transport?.speed ?? 0, transport?.left ?? 1);
       }
     }
 
@@ -611,7 +655,7 @@ export function addCassetteRack(
   scene: THREE.Scene,
   root: THREE.Object3D,
   deck: CassettePlayer,
-  options: { shadows?: boolean } = {}
+  options: CassetteRackOptions = {}
 ): CassetteRack | null {
   const desk = root.getObjectByName('desk_top');
   if (!desk) return null;
