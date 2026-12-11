@@ -53,10 +53,18 @@ const POP_RISE = 0.01;
 const POP_YAW = 0.08;
 
 /** 飞行时长（秒） */
-const FLY_IN = 1.0;
-const FLY_OUT = 0.85;
-/** 飞进磁带机时，先在窗上方悬停一下再落下去 */
-const HOVER_HEIGHT = 0.055;
+const FLY_IN = 1.15;
+const FLY_OUT = 1.0;
+/**
+ * 仓口在机身正前方，磁带要先进到仓口前面那个中转点，再平推进仓里：
+ * 离仓口多远、抬高多少。
+ */
+const WAY_OUT = 0.062;
+const WAY_UP = 0.098;
+/** 途中再拱起多高，免得从盒子里出来时蹭到翻开的门 */
+const FLIGHT_ARC = 0.045;
+/** 磁带落进托架之后停一下再合盖（秒） */
+const LID_HOLD = 0.14;
 
 /** 带盘上的磁带卷：满盘 / 空盘时的半径（米） */
 const PACK_MAX = 0.0094;
@@ -117,6 +125,9 @@ interface BoxRig {
   hitBox: THREE.Mesh;
   hover: boolean;
   spreadAvg: number;
+  /** 盒子自己坐标系 ← 世界坐标系（盒子不动，换算一次就够） */
+  invMatrix: THREE.Matrix4;
+  invQuat: THREE.Quaternion;
   slotPos: THREE.Vector3;
   slotQuat: THREE.Quaternion;
   slotHover: THREE.Vector3;
@@ -125,7 +136,7 @@ interface BoxRig {
 const yawQuat = (angle: number): THREE.Quaternion =>
   new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), angle);
 
-const invMatrix = new THREE.Matrix4();
+const WORLD_UP = new THREE.Vector3(0, 1, 0);
 
 const easeInOut = (u: number): number =>
   u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
@@ -279,6 +290,28 @@ class Cassette {
       this.group.add(screw);
     }
 
+    // 背面：一条小视窗、两个轴孔、四角螺丝
+    // （仓门翻开时磁带是坐在门里的，朝人的是这一面）
+    const back = -front - 0.0001;
+    const backWin = new THREE.Mesh(shared.windowGeo, shared.windowMat);
+    backWin.position.set(0, -0.009, back);
+    this.group.add(backWin);
+    for (const x of [-0.021, 0.021]) {
+      const hub = new THREE.Mesh(shared.hubGeo, shared.darkMat);
+      hub.position.set(x, -0.009, back - 0.0001);
+      this.group.add(hub);
+    }
+    for (const [x, y] of [
+      [-0.045, 0.027],
+      [0.045, 0.027],
+      [-0.045, -0.027],
+      [0.045, -0.027],
+    ]) {
+      const screw = new THREE.Mesh(shared.screwGeo, shared.darkMat);
+      screw.position.set(x, y, back);
+      this.group.add(screw);
+    }
+
     // 侧脊标签（朝 +x，插在盒子里时正好朝人）
     const spine = new THREE.Mesh(
       shared.spineGeo,
@@ -341,6 +374,10 @@ export class CassetteRack {
 
   private hoverIndex: number | null = null;
   private loadedAmount = 0;
+  /** 排队等装进去的那盘（盖先开、旧带先退，才轮到它） */
+  private pendingInsert: number | null = null;
+  /** 磁带刚落进去，压一会儿再合盖 */
+  private lidHold = 0;
 
   private readonly idleQuat = yawQuat(-Math.PI / 2);
   private readonly spreadQuat = yawQuat(-Math.PI / 2 + SPREAD_YAW);
@@ -353,6 +390,7 @@ export class CassetteRack {
   );
 
   private readonly tmpPos = new THREE.Vector3();
+  private readonly tmpNormal = new THREE.Vector3();
   private readonly tmpQuat = new THREE.Quaternion();
   private readonly tmpQuat2 = new THREE.Quaternion();
 
@@ -433,6 +471,8 @@ export class CassetteRack {
         hitBox,
         hover: false,
         spreadAvg: 0,
+        invMatrix: new THREE.Matrix4(),
+        invQuat: new THREE.Quaternion(),
         slotPos: new THREE.Vector3(),
         slotQuat: new THREE.Quaternion(),
         slotHover: new THREE.Vector3(),
@@ -473,20 +513,33 @@ export class CassetteRack {
 
   /**
    * 把磁带机里的落点换算到每个盒子自己的坐标系里。盒子或磁带机挪过位置要重新算一次。
+   * 落点跟着仓门走（门一翻开就变），所以每帧用之前都会重新向磁带机要一次。
    */
   public syncSlot(): void {
     this.group.updateWorldMatrix(true, false);
-    this.deck.getSlotPose(this.tmpPos, this.tmpQuat);
     for (const box of this.boxes) {
       box.group.updateWorldMatrix(true, false);
-      // 注意：worldToLocal 会就地改掉传进去的向量，所以这里先复制再换算
-      box.slotPos.copy(this.tmpPos).applyMatrix4(invMatrix.copy(box.group.matrixWorld).invert());
-      box.slotQuat
-        .copy(box.group.getWorldQuaternion(this.tmpQuat2).invert())
-        .multiply(this.tmpQuat);
-      box.slotHover.copy(box.slotPos);
-      box.slotHover.y += HOVER_HEIGHT;
+      box.invMatrix.copy(box.group.matrixWorld).invert();
+      box.invQuat.copy(box.group.getWorldQuaternion(this.tmpQuat2)).invert();
     }
+    this.readSlot(this.boxes[0]);
+  }
+
+  /**
+   * 向磁带机要一次"磁带坐在仓门托架上"的位置，换算到这个盒子的坐标系里，
+   * 顺手算出飞行途中那个中转点（门立着的时候要绕到门前再落进去）。
+   */
+  private readSlot(box: BoxRig): void {
+    this.deck.getSlotPose(this.tmpPos, this.tmpQuat);
+    this.deck.getSlotOutNormal(this.tmpNormal);
+
+    box.slotPos.copy(this.tmpPos).applyMatrix4(box.invMatrix);
+    box.slotQuat.copy(box.invQuat).multiply(this.tmpQuat);
+    box.slotHover
+      .copy(this.tmpPos)
+      .addScaledVector(this.tmpNormal, WAY_OUT)
+      .addScaledVector(WORLD_UP, WAY_UP)
+      .applyMatrix4(box.invMatrix);
   }
 
   /** 鼠标指在哪：over = 是否在某个盒子这一片，index = 指到的是哪盘磁带，box = 哪个盒子 */
@@ -522,23 +575,54 @@ export class CassetteRack {
     };
   }
 
-  /** 这一盘现在能不能装进机器（已经装着 / 正在飞进去的就不行） */
+  /** 这一盘现在能不能装进机器（已经装着 / 正在飞的都不行） */
   public isLoadable(index: number): boolean {
     const target = this.cassettes[index];
-    return !!target && target.state !== 'loaded' && target.state !== 'flying-in';
+    return !!target && target.state === 'slot' && this.pendingInsert !== index;
   }
 
-  /** 点一盘：装进磁带机。原先装着的那盘（或者正在飞进去的那盘）先退出来。 */
+  /**
+   * 点一盘：像真磁带机那样换带——先把盖斜着翻开，旧带退回盒子，
+   * 新带落进窗里，再合盖。
+   */
   public play(index: number): void {
     const target = this.cassettes[index];
-    if (!target || target.state === 'loaded' || target.state === 'flying-in') return;
-    for (const c of this.cassettes) {
-      if (c !== target && (c.state === 'loaded' || c.state === 'flying-in')) {
+    if (!target || target.state !== 'slot') return;
+    this.pendingInsert = index;
+    this.lidHold = 0;
+    this.deck.setLidTarget(1);
+    this.stepLidSequence();
+  }
+
+  /** 开盖 / 退带 / 装带的排队：盖开到位才动磁带，磁带落稳了才合盖 */
+  private stepLidSequence(): void {
+    const flying = this.cassettes.some((c) => c.state === 'flying-in' || c.state === 'flying-out');
+
+    if (this.pendingInsert === null) {
+      if (!flying && this.lidHold <= 0) this.deck.setLidTarget(0);
+      return;
+    }
+
+    // 盖还没翻到位，先等
+    if (!this.deck.isLidOpen()) {
+      this.deck.setLidTarget(1);
+      return;
+    }
+
+    // 窗里还有带（装着或者正飞进去），先全退出来
+    const inside = this.cassettes.filter((c) => c.state === 'loaded' || c.state === 'flying-in');
+    if (inside.length > 0) {
+      for (const c of inside) {
+        if (c.state !== 'loaded') continue;
         this.startFlight(c, 'out');
         this.options.onEjected?.(c.index);
       }
+      return;
     }
-    this.startFlight(target, 'in');
+
+    const target = this.cassettes[this.pendingInsert];
+    this.pendingInsert = null;
+    if (target && target.state === 'slot') this.startFlight(target, 'in');
   }
 
   private startFlight(c: Cassette, dir: 'in' | 'out'): void {
@@ -563,15 +647,18 @@ export class CassetteRack {
     f.t = Math.min(1, f.t + dt / f.duration);
     const g = c.group;
     const box = this.boxes[c.box];
+    // 仓门此刻开合到哪儿，托架上的落点就在哪儿
+    this.readSlot(box);
 
     if (f.dir === 'in') {
-      if (f.t < 0.62) {
-        const a = easeInOut(f.t / 0.62);
+      // 先从盒子里飞到门上方那个中转点，再落进托架
+      if (f.t < 0.6) {
+        const a = easeInOut(f.t / 0.6);
         g.position.lerpVectors(f.startPos, box.slotHover, a);
-        g.position.y += Math.sin(a * Math.PI) * 0.04;
+        g.position.y += Math.sin(a * Math.PI) * FLIGHT_ARC;
         g.quaternion.slerpQuaternions(f.startQuat, box.slotQuat, a);
       } else {
-        const b = easeInOut((f.t - 0.62) / 0.38);
+        const b = easeInOut((f.t - 0.6) / 0.4);
         g.position.lerpVectors(box.slotHover, box.slotPos, b);
         g.quaternion.copy(box.slotQuat);
       }
@@ -580,21 +667,23 @@ export class CassetteRack {
         c.flight = null;
         g.position.copy(box.slotPos);
         g.quaternion.copy(box.slotQuat);
+        // 落稳了停一下，再让门合上
+        this.lidHold = LID_HOLD;
         this.options.onLoaded?.(c.index);
       }
       return;
     }
 
-    // 飞回盒子：先从窗里升起来，再落到自己的格子里
-    if (f.t < 0.38) {
-      const a = easeInOut(f.t / 0.38);
+    // 退带：先从托架里抽出来升到中转点，再飞回自己的格子
+    if (f.t < 0.4) {
+      const a = easeInOut(f.t / 0.4);
       g.position.lerpVectors(f.startPos, box.slotHover, a);
       g.quaternion.slerpQuaternions(f.startQuat, box.slotQuat, a);
     } else {
-      const b = easeInOut((f.t - 0.38) / 0.62);
+      const b = easeInOut((f.t - 0.4) / 0.6);
       this.tmpPos.copy(this.idlePos(c.slot));
       g.position.lerpVectors(box.slotHover, this.tmpPos, b);
-      g.position.y += Math.sin(b * Math.PI) * 0.04;
+      g.position.y += Math.sin(b * Math.PI) * FLIGHT_ARC;
       g.quaternion.slerpQuaternions(box.slotQuat, this.idleQuat, b);
     }
     if (f.t >= 1) {
@@ -632,7 +721,11 @@ export class CassetteRack {
         this.advanceFlight(c, dt);
         c.drive(dt, 0, c.left);
       } else {
+        // 装在仓门托架上的那盘：门怎么翻，它就怎么跟着走
         loaded = true;
+        this.readSlot(box);
+        c.group.position.copy(box.slotPos);
+        c.group.quaternion.copy(box.slotQuat);
         c.drive(dt, transport?.speed ?? 0, transport?.left ?? 1);
       }
     }
@@ -645,6 +738,16 @@ export class CassetteRack {
 
     this.loadedAmount += ((loaded ? 1 : 0) - this.loadedAmount) * k(9);
     this.deck.setLoaded(this.loadedAmount);
+
+    // 开盖 / 退带 / 装带 / 合盖的排队
+    if (this.lidHold > 0) this.lidHold = Math.max(0, this.lidHold - dt);
+    this.stepLidSequence();
+  }
+
+  /** 换带动作是不是还在进行（仓门在动、磁带在飞、等着装带）：这时候画面不能降帧、阴影要跟着重算 */
+  public isBusy(): boolean {
+    if (this.pendingInsert !== null || this.lidHold > 0 || this.deck.isLidMoving()) return true;
+    return this.cassettes.some((c) => c.state === 'flying-in' || c.state === 'flying-out');
   }
 
   public dispose(): void {

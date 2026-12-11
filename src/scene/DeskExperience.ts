@@ -1230,6 +1230,8 @@ export class DeskExperience {
     if (this.deckFocused || this.calcFocused) return true;
     if (this.isDraggingCrtScroll || this.knobDrag) return true;
     if (this.isDeskDragging()) return true;
+    // 换带时仓门在翻、磁带在飞：这时候画面和阴影都得跟着动
+    if (this.cassetteRack?.isBusy()) return true;
     return now - this.lastActiveAt < IDLE_AFTER_MS;
   }
 
