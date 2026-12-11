@@ -37,7 +37,7 @@ export interface RemoteFloppy {
   published: boolean;
 }
 
-/** 档案袋里那份简历的内容：后台可以整份改 */
+/** 档案袋里那份简历：后台上传一个 PDF 就完事，前台按页渲染进袋子 */
 export interface ResumeJobItem {
   company: string;
   role: string;
@@ -69,13 +69,20 @@ export interface ResumeData {
   skills: ResumeSkillItem[];
 }
 
+export interface RemoteResume {
+  /** 上传的 PDF（/uploads/pdf/…） */
+  pdfUrl: string;
+  /** 上传时的文件名，后台列表和提示里显示 */
+  fileName: string;
+}
+
 export interface CatalogResponse {
   tapes: RemoteTape[];
   floppies: RemoteFloppy[];
-  /** 后台改过的简历；没改过是 null，前台用内置那份 */
-  resume?: ResumeData | null;
+  /** 后台上传的简历 PDF；没传是 null，前台用内置那份文字排版 */
+  resume?: RemoteResume | null;
 }
 
-export type UploadKind = 'cover' | 'page' | 'audio';
+export type UploadKind = 'cover' | 'page' | 'audio' | 'pdf';
 
 export const CATALOG_LIMITS = { tapes: 15, floppies: 12, pages: 40 } as const;

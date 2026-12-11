@@ -425,35 +425,6 @@ input[type='color'] {
   padding-top: 4px;
 }
 
-/* —— 简历面板 —— */
-
-.adm-resume-pages {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-}
-
-.adm-resume-pages figure {
-  margin: 0;
-  display: grid;
-  gap: 4px;
-}
-
-.adm-resume-pages canvas {
-  width: 100%;
-  height: auto;
-  display: block;
-  border-radius: 6px;
-  background: #fdfcf8;
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
-}
-
-.adm-resume-pages figcaption {
-  font-size: 11px;
-  color: var(--adm-muted);
-  text-align: center;
-}
-
 .adm-sub {
   margin: 6px 0 -4px;
   font-size: 12px;
@@ -609,10 +580,6 @@ input[type='color'] {
 .adm-chip:hover:not(:disabled) {
   border-color: var(--adm-ink);
   color: var(--adm-ink);
-}
-
-.adm-resume-pages canvas {
-  cursor: zoom-in;
 }
 
 /* —— 提示条 —— */

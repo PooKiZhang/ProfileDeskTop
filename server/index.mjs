@@ -38,6 +38,7 @@ const UPLOAD_KINDS = {
   cover: { dir: 'cover', max: 12 * 1024 * 1024, group: 'image' },
   page: { dir: 'page', max: 12 * 1024 * 1024, group: 'image' },
   audio: { dir: 'audio', max: 80 * 1024 * 1024, group: 'audio' },
+  pdf: { dir: 'pdf', max: 24 * 1024 * 1024, group: 'doc' },
 };
 
 // ———————————————————— 工具 ————————————————————
@@ -144,6 +145,7 @@ function sniff(buf) {
     return { ext: '.wav', group: 'audio' };
   if (startsWith(buf, [0x4f, 0x67, 0x67, 0x53])) return { ext: '.ogg', group: 'audio' };
   if (startsWith(buf, [0x66, 0x4c, 0x61, 0x43])) return { ext: '.flac', group: 'audio' };
+  if (startsWith(buf, [0x25, 0x50, 0x44, 0x46])) return { ext: '.pdf', group: 'doc' };
   return null;
 }
 
@@ -170,6 +172,7 @@ const MIME = {
   '.wav': 'audio/wav',
   '.ogg': 'audio/ogg',
   '.flac': 'audio/flac',
+  '.pdf': 'application/pdf',
 };
 
 /** 发文件：支持 Range（Safari 的 <audio> 拖进度必须有 206） */
@@ -358,50 +361,16 @@ const publicCatalog = () => ({
 
 // ———————————————————— 简历 ————————————————————
 
-const LIMITS_RESUME = { contact: 4, strengths: 8, jobs: 10, projects: 10, bullets: 8, lines: 8, skills: 8 };
-/** 纯文本：保留换行以外的空白折叠，长度封顶 */
-const para = (value, max) => (typeof value === 'string' ? value.replace(/[ \t]+/g, ' ').trim().slice(0, max) : '');
-const rows = (value, max, fn) =>
-  Array.isArray(value) ? value.slice(0, max).map(fn).filter(Boolean) : [];
+/** 纯文本：空白折叠 + 长度封顶 */
+const para = (value, max) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 
+/** 简历就是一份 PDF：只认站内 /uploads/pdf/ 下的地址 */
 function normResume(input) {
-  const resume = {
-    name: para(input.name, 20),
-    title: para(input.title, 60),
-    meta: para(input.meta, 120),
-    contact: rows(input.contact, LIMITS_RESUME.contact, (v) => para(v, 60)).filter(Boolean),
-    strengths: rows(input.strengths, LIMITS_RESUME.strengths, (v) => para(v, 400)).filter(Boolean),
-    jobs: rows(input.jobs, LIMITS_RESUME.jobs, (job) => {
-      const company = para(job?.company, 40);
-      const role = para(job?.role, 60);
-      if (!company && !role) return null;
-      return {
-        company,
-        role,
-        period: para(job?.period, 24),
-        bullets: rows(job?.bullets, LIMITS_RESUME.bullets, (b) => para(b, 400)).filter(Boolean),
-      };
-    }),
-    projects: rows(input.projects, LIMITS_RESUME.projects, (p) => {
-      const name = para(p?.name, 60);
-      if (!name) return null;
-      return {
-        name,
-        role: para(p?.role, 40),
-        period: para(p?.period, 24),
-        lines: rows(p?.lines, LIMITS_RESUME.lines, (l) => para(l, 400)).filter(Boolean),
-      };
-    }),
-    education: para(input.education, 120),
-    skills: rows(input.skills, LIMITS_RESUME.skills, (s) => {
-      const label = para(s?.label, 12);
-      const text = para(s?.text, 200);
-      if (!label && !text) return null;
-      return { label: label || '技能', text };
-    }),
-  };
-  if (!resume.name) throw bad('简历姓名不能为空');
-  return resume;
+  const pdfUrl = typeof input?.pdfUrl === 'string' ? input.pdfUrl.trim() : '';
+  if (!pdfUrl) throw bad('简历需要一份 PDF');
+  if (!/^\/uploads\/pdf\/[A-Za-z0-9._-]+\.pdf$/i.test(pdfUrl)) throw bad('简历只接受上传的 PDF 文件');
+  const fileName = para(input.fileName, 80).replace(/[\\/]/g, '') || '简历.pdf';
+  return { pdfUrl, fileName };
 }
 
 // ———————————————————— 登录 ————————————————————
@@ -561,12 +530,18 @@ async function handleApi(req, res, url) {
     requireAdmin(req);
     const kind = url.searchParams.get('kind') ?? '';
     const spec = UPLOAD_KINDS[kind];
-    if (!spec) throw bad('上传类型只能是 cover / page / audio');
+    if (!spec) throw bad('上传类型只能是 cover / page / audio / pdf');
     const buf = await readBody(req, spec.max);
     if (buf.length === 0) throw bad('文件是空的');
     const type = sniff(buf);
     if (!type || type.group !== spec.group) {
-      throw bad(spec.group === 'image' ? '只支持 JPG / PNG / WebP / GIF / AVIF 图片' : '只支持 MP3 / M4A / WAV / OGG / FLAC 音频');
+      throw bad(
+        spec.group === 'image'
+          ? '只支持 JPG / PNG / WebP / GIF / AVIF 图片'
+          : spec.group === 'audio'
+            ? '只支持 MP3 / M4A / WAV / OGG / FLAC 音频'
+            : '只支持 PDF 文件'
+      );
     }
     const dir = path.join(UPLOAD_DIR, spec.dir);
     await fsp.mkdir(dir, { recursive: true });

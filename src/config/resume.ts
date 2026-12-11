@@ -1,9 +1,8 @@
 /**
  * 桌上那只档案袋里抽出来的 A4 简历。
  *
- * 页面内容全部来自这里：改文字只需要改这个文件，3D 里那张纸会跟着重画。
- * 第一页放基本信息 / 个人优势 / 工作经历，第二页放项目经历 / 教育 / 技能。
- * 后台改过之后由 applyResume() 覆盖，这里只是兜底默认值。
+ * 这里只是兜底：后台上传了 PDF（一份文件搞定），档案袋里贴的就是 PDF 那几页；
+ * 没上传时才用这份文字排版，保证桌上永远有东西可看。
  */
 import type { ResumeData } from '../types/catalog';
 
@@ -21,10 +20,7 @@ export interface ResumeProject {
   lines: string[];
 }
 
-/**
- * 内置那份简历 = 兜底。后台上传过简历就以后台为准（见 applyResume）。
- * 字段直接就地改：档案袋里的纸只在场景初始化时画一次，所以必须在这之前覆盖。
- */
+/** 内置那份简历 = 没有 PDF 时的兜底 */
 export const RESUME: ResumeData = {
   name: '张海鹏',
   title: 'AI 产品经理 · 交互设计出身',
@@ -128,19 +124,3 @@ export const RESUME: ResumeData = {
     { label: 'AI', text: 'Vibe Coding、多 AI 工具链落地（无限画布、对话式电商、短剧创作）' },
   ],
 };
-
-/** 后台存过的简历覆盖内置那份；必须赶在 DeskExperience 建场景之前调用 */
-export function applyResume(data: ResumeData | null | undefined): void {
-  if (!data || typeof data !== 'object' || !data.name) return;
-  RESUME.name = data.name;
-  RESUME.title = data.title ?? '';
-  RESUME.meta = data.meta ?? '';
-  RESUME.contact = Array.isArray(data.contact) ? [...data.contact] : [];
-  RESUME.strengths = Array.isArray(data.strengths) ? [...data.strengths] : [];
-  RESUME.jobs = Array.isArray(data.jobs) ? data.jobs.map((j) => ({ ...j, bullets: [...(j.bullets ?? [])] })) : [];
-  RESUME.projects = Array.isArray(data.projects)
-    ? data.projects.map((p) => ({ ...p, lines: [...(p.lines ?? [])] }))
-    : [];
-  RESUME.education = data.education ?? '';
-  RESUME.skills = Array.isArray(data.skills) ? data.skills.map((s) => ({ ...s })) : [];
-}

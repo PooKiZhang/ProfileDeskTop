@@ -96,6 +96,8 @@ export class DeskExperience {
   private readonly pointer = new THREE.Vector2();
   private readonly clock = new THREE.Clock();
   private readonly callbacks: DeskCallbacks;
+  /** 后台那份 PDF 简历渲染好的纸面 */
+  private readonly resumePages: HTMLCanvasElement[];
 
   private interactiveObjects: THREE.Object3D[] = [];
   private crtDisplaySurface: THREE.Mesh | null = null;
@@ -121,11 +123,14 @@ export class DeskExperience {
   constructor(
     canvas: HTMLCanvasElement,
     callbacks: DeskCallbacks = {},
-    quality: QualitySettings = detectQuality()
+    quality: QualitySettings = detectQuality(),
+    /** 后台那份 PDF 简历渲染好的纸面（每页一张 canvas） */
+    resumePages: HTMLCanvasElement[] = []
   ) {
     this.canvas = canvas;
     this.callbacks = callbacks;
     this.quality = quality;
+    this.resumePages = resumePages;
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -363,6 +368,7 @@ export class DeskExperience {
             deskY: deskTopY,
             rotationY: 0.14,
             shadows: this.quality.shadows,
+            pages: this.resumePages,
           });
           this.interactiveObjects.push(this.resumeFolder.hit);
         }
@@ -838,6 +844,11 @@ export class DeskExperience {
   public flipResumePage(): void {
     this.resumeFolder?.flipPage();
     this.markActive();
+  }
+
+  /** 袋子里还有没有第二页可翻（只有一页的 PDF 就别提示「点纸张翻页」） */
+  public resumeCanFlip(): boolean {
+    return this.resumeFolder?.canFlip() ?? false;
   }
 
   /** 按纸张在画面里占多大换算垂直视角，竖屏也不会把纸裁掉 */

@@ -3,18 +3,17 @@ import { api, ApiError } from './api';
 import { inkOn, loadImage, mix } from '../config/art';
 import { paintFloppyFace } from '../config/floppyArt';
 import { paintTapeLabel, tapeFromRemote, type TapeSpec } from '../config/tapeArt';
-import { applyResumeAction, applyResumeField, cloneResume, defaultResume, drawResumePreviews, resumeFormHtml } from './resumeEditor';
 import {
   CATALOG_LIMITS,
   type RemoteFloppy,
   type RemoteTape,
-  type ResumeData,
+  type RemoteResume,
   type UploadKind,
 } from '../types/catalog';
 
 /**
- * 书桌后台：管理后台上传的磁带（封面 + MP3）、软盘（封面 + 项目图片 / 链接），
- * 以及档案袋里那份简历的文字。
+ * 书桌后台：管理磁带（封面 + MP3）、软盘（封面 + 项目图片 / 链接），
+ * 以及档案袋里那份简历——一份 PDF，传上来就行。
  */
 
 type Kind = 'tape' | 'floppy';
@@ -44,7 +43,6 @@ interface FloppyDraft {
 type Draft =
   | { kind: 'tape'; id: string | null; data: TapeDraft }
   | { kind: 'floppy'; id: string | null; data: FloppyDraft }
-  | { kind: 'resume'; data: ResumeData }
   | { kind: 'password' };
 
 const root = document.getElementById('admin-root') as HTMLElement;
@@ -54,8 +52,8 @@ const state = {
   authed: false,
   tapes: [] as RemoteTape[],
   floppies: [] as RemoteFloppy[],
-  /** 后台存过的简历；null = 前台用代码里那份 */
-  resume: null as ResumeData | null,
+  /** 后台上传的简历 PDF；null = 前台用内置那份文字排版 */
+  resume: null as RemoteResume | null,
   draft: null as Draft | null,
   /** 正在上传什么（显示在编辑面板顶部） */
   uploading: '',
@@ -159,7 +157,7 @@ function render(): void {
       <div class="adm-login">
         <form class="adm-card adm-login-card" data-form="login">
           <h1>书桌后台</h1>
-          <p class="adm-muted">管理磁带（封面 + MP3）、软盘（封面 + 项目）和档案袋里那份简历。</p>
+          <p class="adm-muted">管理磁带（封面 + MP3）、软盘（封面 + 项目）和档案袋里那份简历 PDF。</p>
           <label class="adm-field">
             <span>管理员密码</span>
             <input type="password" name="password" autocomplete="current-password" required autofocus />
@@ -198,7 +196,6 @@ function render(): void {
   `;
   drawThumbs();
   drawPreview();
-  drawResume();
   if (state.message) {
     const bar = document.getElementById('adm-toast');
     if (bar) {
@@ -209,26 +206,42 @@ function render(): void {
 }
 
 function resumeSectionHtml(): string {
-  const custom = state.resume;
-  const jobs = custom?.jobs.length ?? 0;
-  const meta = custom
-    ? `已改过 · ${custom.name} · ${jobs} 段工作经历`
-    : '还没改过：前台用的是代码里那份';
+  const pdf = state.resume;
+  const busy = state.uploading.includes('简历');
   return `
     <div class="adm-section">
       <div class="adm-section-head">
         <h2>简历 <span class="adm-count">档案袋 A4</span></h2>
-        <button type="button" class="adm-btn ${state.draft?.kind === 'resume' ? '' : 'primary'}" data-act="edit-resume">编辑简历</button>
+        ${
+          pdf
+            ? `<label class="adm-btn">换一份 PDF<input type="file" accept="application/pdf,.pdf" data-upload="pdf" hidden /></label>`
+            : `<label class="adm-btn primary">上传 PDF<input type="file" accept="application/pdf,.pdf" data-upload="pdf" hidden /></label>`
+        }
       </div>
-      <p class="adm-muted">桌上那只档案袋里抽出来的两页纸，文字全在这里改，保存后刷新前台即可。</p>
-      <ul class="adm-list">
-        <li class="adm-item ${state.draft?.kind === 'resume' ? 'is-active' : ''}">
+      <p class="adm-muted">桌面档案袋里抽出来的那几页纸。传一份 PDF 就行，前台按页渲染成 A4。</p>
+      ${
+        busy
+          ? '<div class="adm-uploading">正在上传简历 PDF…</div>'
+          : pdf
+            ? `<ul class="adm-list">
+        <li class="adm-item is-active">
           <div class="adm-item-main">
-            <div class="adm-item-title">${esc(custom?.name ?? '张海鹏')} · ${esc(custom?.title ?? 'AI 产品经理 · 交互设计出身')}</div>
-            <div class="adm-item-meta">${esc(meta)}</div>
+            <div class="adm-item-title">${esc(pdf.fileName)}</div>
+            <div class="adm-item-meta">正在使用 · 前台档案袋里贴的就是它</div>
+          </div>
+          <div class="adm-item-actions">
+            <a class="adm-chip" href="${esc(pdf.pdfUrl)}" target="_blank" rel="noopener">查看</a>
+            <button type="button" class="adm-btn small danger" data-act="delete-resume">删除</button>
           </div>
         </li>
-      </ul>
+      </ul>`
+            : `<ul class="adm-list"><li class="adm-item">
+        <div class="adm-item-main">
+          <div class="adm-item-title">还没有 PDF</div>
+          <div class="adm-item-meta">前台先用内置那份文字排版兜底</div>
+        </div>
+      </li></ul>`
+      }
     </div>
   `;
 }
@@ -307,7 +320,7 @@ function editorHtml(): string {
         <h3>编辑</h3>
         <p class="adm-muted">左边选一条来编辑，或者新增一盘磁带 / 一张软盘。</p>
         <ul class="adm-tips">
-          <li>简历：档案袋里那两页 A4，改完保存，前台点档案袋就能看到。</li>
+          <li>简历：档案袋里那几页 A4，传一份 PDF 就完事。</li>
           <li>磁带：封面 + MP3。封面会印在磁带标签上，MP3 会从磁带机里放出来。</li>
           <li>软盘：封面 + 项目图片。封面就是桌面上那张软盘的盘面。</li>
           <li>保存后刷新前台即可看到。</li>
@@ -317,7 +330,6 @@ function editorHtml(): string {
   }
   const uploading = state.uploading ? `<div class="adm-uploading">${esc(state.uploading)}</div>` : '';
   if (d.kind === 'password') return uploading + passwordFormHtml();
-  if (d.kind === 'resume') return uploading + resumeFormHtml(d.data);
   return uploading + (d.kind === 'tape' ? tapeFormHtml(d) : floppyFormHtml(d));
 }
 
@@ -470,21 +482,6 @@ function renderEditor(): void {
   if (!panel) return;
   panel.innerHTML = editorHtml();
   drawPreview();
-  drawResume();
-}
-
-/** 简历草稿的两页预览（没有在编辑简历就跳过） */
-function drawResume(): void {
-  const d = state.draft;
-  if (!d || d.kind !== 'resume') return;
-  drawResumePreviews(root, d.data);
-}
-
-let resumePreviewTimer = 0;
-/** 打字时别每敲一下就重排两页纸 */
-function scheduleResumePreview(): void {
-  window.clearTimeout(resumePreviewTimer);
-  resumePreviewTimer = window.setTimeout(drawResume, 200);
 }
 
 /** 列表里的缩略图：和 3D 场景用的是同一套画法 */
@@ -519,7 +516,7 @@ function drawPreview(): void {
   const d = state.draft;
   const canvas = root.querySelector<HTMLCanvasElement>('canvas[data-preview]');
   const ctx = canvas?.getContext('2d');
-  if (!d || d.kind === 'password' || d.kind === 'resume' || !canvas || !ctx) return;
+  if (!d || d.kind === 'password' || !canvas || !ctx) return;
 
   if (d.kind === 'tape') {
     const spec = draftTapeSpec(d.data);
@@ -545,16 +542,6 @@ async function refresh(): Promise<void> {
   state.floppies = data.floppies;
   state.resume = data.resume ?? null;
   render();
-}
-
-/** 打开简历编辑器：后台存过的就载入那份，没存过就用代码里的默认值 */
-function startResumeEdit(): void {
-  // 已经在编辑就别重来，免得冲掉没保存的改动
-  if (state.draft?.kind !== 'resume') {
-    state.draft = { kind: 'resume', data: cloneResume(state.resume ?? defaultResume()) };
-    render();
-  }
-  document.getElementById('adm-editor')?.scrollIntoView({ block: 'nearest' });
 }
 
 function startEdit(kind: Kind, id: string | null): void {
@@ -599,13 +586,6 @@ async function save(): Promise<void> {
   const d = state.draft;
   if (!d || d.kind === 'password') return;
   try {
-    if (d.kind === 'resume') {
-      const { resume } = await api.saveResume(d.data);
-      state.resume = resume;
-      await refresh();
-      showMessage('简历已保存，刷新前台点档案袋就能看到', 'ok');
-      return;
-    }
     if (d.kind === 'tape') {
       if (d.id) await api.updateTape(d.id, d.data);
       else await api.createTape(d.data);
@@ -623,16 +603,39 @@ async function save(): Promise<void> {
   }
 }
 
-/** 丢掉后台存的简历，回到代码里那份 */
-async function resetResume(): Promise<void> {
-  const ok = window.confirm('恢复默认会清掉后台存的这份简历（前台回到代码里那份），继续？');
+/** 简历 PDF：传完直接生效，不进草稿流程 */
+async function uploadResume(file: File): Promise<void> {
+  if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') {
+    showMessage('简历只支持 PDF 文件', 'error');
+    return;
+  }
+  state.uploading = '正在上传简历 PDF…';
+  render();
+  try {
+    const url = await api.upload('pdf', file, file.name, (ratio) => {
+      state.uploading = `正在上传简历 PDF… ${Math.round(ratio * 100)}%`;
+      render();
+    });
+    const { resume } = await api.saveResume({ pdfUrl: url, fileName: file.name });
+    state.resume = resume;
+    showMessage('简历已换成这份 PDF，刷新前台点档案袋就能看到', 'ok');
+  } catch (err) {
+    if (handleAuthError(err)) return;
+    showMessage(errText(err), 'error');
+  }
+  state.uploading = '';
+  await refresh();
+}
+
+/** 删掉后台传的简历 PDF，前台退回内置那份文字排版 */
+async function removeResume(): Promise<void> {
+  const ok = window.confirm('删掉这份简历 PDF？前台档案袋会退回内置那份文字排版。');
   if (!ok) return;
   try {
     await api.resetResume();
     state.resume = null;
-    state.draft = { kind: 'resume', data: defaultResume() };
     await refresh();
-    showMessage('已恢复默认简历', 'ok');
+    showMessage('已删除简历 PDF', 'ok');
   } catch (err) {
     if (handleAuthError(err)) return;
     showMessage(errText(err), 'error');
@@ -686,7 +689,7 @@ async function move(kind: Kind, id: string, delta: number): Promise<void> {
 
 async function handleFiles(kind: UploadKind, files: FileList): Promise<void> {
   const d = state.draft;
-  if (!d || d.kind === 'password' || d.kind === 'resume') return;
+  if (!d || d.kind === 'password' || kind === 'pdf') return;
   for (const file of Array.from(files)) {
     if (kind === 'page' && d.kind === 'floppy' && d.data.pages.length >= CATALOG_LIMITS.pages) {
       showMessage(`一个项目最多 ${CATALOG_LIMITS.pages} 张图片`, 'error');
@@ -724,31 +727,6 @@ function movePage(index: number, delta: number): void {
 // ———————————————————— 事件 ————————————————————
 
 root.addEventListener('click', (e) => {
-  // 点简历预览 → 原尺寸打开，方便看清排版
-  const preview = (e.target as HTMLElement).closest<HTMLCanvasElement>('canvas[data-resume-page]');
-  if (preview) {
-    preview.toBlob((blob) => {
-      if (!blob) return;
-      const url = URL.createObjectURL(blob);
-      window.open(url, '_blank', 'noopener');
-      window.setTimeout(() => URL.revokeObjectURL(url), 60000);
-    }, 'image/png');
-    return;
-  }
-
-  // 简历面板里的「加一段 / 删掉这段 / 上移下移」
-  const rbtn = (e.target as HTMLElement).closest<HTMLElement>('[data-rb]');
-  if (rbtn && state.draft?.kind === 'resume') {
-    const act = rbtn.dataset.rb ?? '';
-    const index = Number(rbtn.dataset.index ?? -1);
-    if (act === 'resume-reset') {
-      void resetResume();
-      return;
-    }
-    if (applyResumeAction(state.draft.data, act, index)) renderEditor();
-    return;
-  }
-
   const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-act]');
   if (!btn) return;
   const act = btn.dataset.act;
@@ -768,8 +746,8 @@ root.addEventListener('click', (e) => {
     startEdit(kind, null);
   } else if (act === 'edit' && kind) {
     startEdit(kind, id);
-  } else if (act === 'edit-resume') {
-    startResumeEdit();
+  } else if (act === 'delete-resume') {
+    void removeResume();
   } else if (act === 'cancel') {
     state.draft = null;
     renderEditor();
@@ -782,7 +760,7 @@ root.addEventListener('click', (e) => {
   } else if (act === 'down' && kind) {
     void move(kind, id, 1);
   } else if (act === 'clear-cover') {
-    if (state.draft && state.draft.kind !== 'password' && state.draft.kind !== 'resume') {
+    if (state.draft && state.draft.kind !== 'password') {
       state.draft.data.coverUrl = null;
       renderEditor();
     }
@@ -803,13 +781,6 @@ root.addEventListener('input', (e) => {
   const d = state.draft;
   if (!d || d.kind === 'password') return;
 
-  const rpath = el.dataset.rf;
-  if (rpath && d.kind === 'resume') {
-    applyResumeField(d.data, rpath, el.value);
-    scheduleResumePreview();
-    return;
-  }
-
   const field = el.dataset.field;
   if (!field) return;
   const data = d.data as unknown as Record<string, unknown>;
@@ -821,7 +792,8 @@ root.addEventListener('change', (e) => {
   const el = e.target as HTMLInputElement;
   const kind = el.dataset.upload as UploadKind | undefined;
   if (kind && el.files && el.files.length > 0) {
-    void handleFiles(kind, el.files);
+    if (kind === 'pdf') void uploadResume(el.files[0]);
+    else void handleFiles(kind, el.files);
     el.value = '';
   }
 });
@@ -858,7 +830,7 @@ root.addEventListener('submit', (e) => {
         showMessage('密码已改', 'ok');
       })
       .catch((err: unknown) => showMessage(errText(err), 'error'));
-  } else if (name === 'tape' || name === 'floppy' || name === 'resume') {
+  } else if (name === 'tape' || name === 'floppy') {
     void save();
   }
 });

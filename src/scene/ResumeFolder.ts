@@ -3,7 +3,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { paintResumePage } from '../config/resumeSheet';
 
 /**
- * 桌角那只牛皮纸档案袋，里面夹着两页 A4 简历。
+ * 桌角那只牛皮纸档案袋，里面夹着 A4 简历（后台传的 PDF，一页页翻）。
  *
  * 交互分三段：
  * 1) 平躺在桌上，点一下 → 整只袋子飞到镜头前、翻成正面朝人（相机同时推到特写、背景开景深）；
@@ -21,20 +21,31 @@ export interface ResumeFolderOptions {
   /** 平放时的水平旋转（弧度） */
   rotationY?: number;
   shadows?: boolean;
+  /** 后台 PDF 渲染好的纸面（每页一张 canvas）；没有就用内置文字排版 */
+  pages?: HTMLCanvasElement[];
 }
 
 /** A4 纸 */
 const SHEET_W = 0.21;
 const SHEET_H = 0.297;
-/** 牛皮纸档案袋 */
+/** 牛皮纸档案袋（真实尺寸 238×325mm，比 A4 大一圈） */
 const FOLD_W = 0.238;
 const FOLD_H = 0.325;
-const PANEL_T = 0.0042;
-/** 封面翻开的终角（沿左侧书脊往外翻，约 130°） */
-const COVER_OPEN = -2.28;
-/** 两页纸在袋子里的前后位置 */
-const SHEET_Z_A = PANEL_T + 0.0055;
-const SHEET_Z_B = PANEL_T + 0.0048;
+/** 三边压合折边宽度（约 9.5mm，跟真袋子一样） */
+const SEAM = 0.0095;
+/** 顶部翻盖高度（袋口那块布拉下来多少） */
+const FLAP_H = 0.066;
+/** 翻盖掀起的终角：绕袋口上缘往上翻约 134° */
+const FLAP_OPEN = 1.95;
+/** 绕线扣：横向位置略偏右，跟真袋子一样不在正中 */
+const CLASP_X = 0.014;
+const CLASP_R = 0.0115;
+/** 袋子各层的厚度位置：背板 → 两页纸 → 袋身正面那张纸 → 翻盖 */
+const BACK_T = 0.0012;
+const SHEET_Z_A = 0.0018;
+const SHEET_Z_B = 0.0014;
+const FACE_Z = 0.0036;
+const FLAP_Z = 0.0052;
 
 const KRAFT = 0x9d7a4b;
 const KRAFT_IN = 0x8f6f43;
@@ -52,6 +63,8 @@ export class ResumeFolder {
   public readonly hit: THREE.Mesh;
 
   private readonly body = new THREE.Group();
+  /** 棉线整组：解开时向扣子收回去 */
+  private readonly threadGroup = new THREE.Group();
   private readonly sheets = new THREE.Group();
   private readonly coverPivot = new THREE.Group();
   private readonly sheetAPivot = new THREE.Group();
@@ -81,6 +94,14 @@ export class ResumeFolder {
   private readonly mats: THREE.Material[] = [];
   private readonly textures: THREE.Texture[] = [];
   private readonly pickables: THREE.Mesh[] = [];
+  /** 袋子里的页数：一页就不给翻 */
+  private readonly pageCount: number;
+  /** PDF 每一页的纸面；翻完一轮就把下一页装到转到背面的那张纸上 */
+  private readonly pageCanvases: HTMLCanvasElement[];
+  private sheetMatA: THREE.MeshStandardMaterial | null = null;
+  private sheetMatB: THREE.MeshStandardMaterial | null = null;
+  private nextPageIndex = 2;
+  private pendingSwap = false;
 
   constructor(parent: THREE.Object3D, opts: ResumeFolderOptions) {
     const { x, z, deskY, rotationY = 0.14, shadows = true } = opts;
@@ -93,120 +114,216 @@ export class ResumeFolder {
     const kraftMat = new THREE.MeshStandardMaterial({ color: KRAFT, roughness: 0.95, metalness: 0 });
     const kraftInMat = new THREE.MeshStandardMaterial({ color: KRAFT_IN, roughness: 0.97 });
     const kraftDarkMat = new THREE.MeshStandardMaterial({ color: KRAFT_DARK, roughness: 0.94 });
-    this.mats.push(kraftMat, kraftInMat, kraftDarkMat);
+    // 压合折边比袋面亮一点点，才看得出是压出来的棱
+    const kraftSeamMat = new THREE.MeshStandardMaterial({ color: 0xa8824f, roughness: 0.93 });
+    this.mats.push(kraftMat, kraftInMat, kraftDarkMat, kraftSeamMat);
 
-    // —— 袋身：背板 + 内衬 + 袋口压边 ——
-    const backGeo = new RoundedBoxGeometry(FOLD_W, FOLD_H, PANEL_T, 2, 0.005);
+    // —— 袋身：背板 + 印刷面 + 三边压合折边 + 袋口露出的纸边 ——
+    const backGeo = new RoundedBoxGeometry(FOLD_W, FOLD_H, BACK_T, 2, 0.003);
     this.geoms.push(backGeo);
     const back = new THREE.Mesh(backGeo, kraftMat);
-    back.position.set(0, 0, PANEL_T / 2);
+    back.position.set(0, 0, BACK_T / 2);
     back.castShadow = shadows;
     back.receiveShadow = shadows;
     back.userData.role = 'folder';
     this.body.add(back);
 
-    const innerGeo = new THREE.PlaneGeometry(FOLD_W - 0.012, FOLD_H - 0.012);
-    this.geoms.push(innerGeo);
-    const inner = new THREE.Mesh(innerGeo, kraftInMat);
-    inner.position.set(0, 0, PANEL_T + 0.0004);
-    inner.receiveShadow = shadows;
-    this.body.add(inner);
-
-    // 袋口内侧那条压边：纸像是塞进这条缝里
-    const lipGeo = new RoundedBoxGeometry(FOLD_W - 0.014, 0.016, 0.0026, 2, 0.0012);
-    this.geoms.push(lipGeo);
-    const lip = new THREE.Mesh(lipGeo, kraftDarkMat);
-    lip.position.set(0, -FOLD_H / 2 + 0.013, PANEL_T + 0.0062);
-    lip.castShadow = shadows;
-    this.body.add(lip);
-
-    // —— 封面（沿左侧书脊翻开）——
-    this.coverPivot.position.set(-FOLD_W / 2, 0, PANEL_T + 0.0016);
-    this.body.add(this.coverPivot);
-
-    const coverGeo = new RoundedBoxGeometry(FOLD_W, FOLD_H, PANEL_T, 2, 0.005);
-    this.geoms.push(coverGeo);
-    const coverMat = new THREE.MeshStandardMaterial({ color: KRAFT, roughness: 0.93, metalness: 0 });
-    this.mats.push(coverMat);
-    const cover = new THREE.Mesh(coverGeo, coverMat);
-    cover.position.set(FOLD_W / 2, 0, PANEL_T / 2);
-    cover.castShadow = shadows;
-    cover.receiveShadow = shadows;
-    cover.userData.role = 'folder';
-    cover.name = 'resume_folder';
-    this.coverPivot.add(cover);
-    this.hit = cover;
-    this.pickables.push(cover);
-
-    // 封面印刷：白标签 +「简 历」
-    const coverTex = new THREE.CanvasTexture(paintCover());
-    coverTex.colorSpace = THREE.SRGBColorSpace;
-    coverTex.anisotropy = 8;
-    this.textures.push(coverTex);
-    const labelMat = new THREE.MeshStandardMaterial({
-      map: coverTex,
-      // 台灯正打在这块桌面上，纯贴图会被照到发白：整体乘一层米棕压一压
-      color: 0xb9a98f,
-      roughness: 0.9,
+    // 袋身正面：印好的一张牛皮纸（「档 案 袋」、编号栏、红章都在贴图里）
+    const faceTex = new THREE.CanvasTexture(paintFolderFace());
+    faceTex.colorSpace = THREE.SRGBColorSpace;
+    faceTex.anisotropy = 8;
+    this.textures.push(faceTex);
+    const faceMat = new THREE.MeshStandardMaterial({
+      map: faceTex,
+      // 台灯正打在这块桌面，纯贴图会被照到发白：整体乘一层米棕压一压
+      color: 0xc2ad8b,
+      roughness: 0.96,
       metalness: 0,
     });
-    this.mats.push(labelMat);
-    const labelGeo = new THREE.PlaneGeometry(FOLD_W * 0.82, FOLD_H * 0.82);
-    this.geoms.push(labelGeo);
-    const label = new THREE.Mesh(labelGeo, labelMat);
-    label.position.set(FOLD_W / 2, 0, PANEL_T + 0.0009);
-    this.coverPivot.add(label);
+    this.mats.push(faceMat);
+    const faceGeo = new THREE.PlaneGeometry(FOLD_W, FOLD_H);
+    this.geoms.push(faceGeo);
+    const face = new THREE.Mesh(faceGeo, faceMat);
+    face.position.set(0, 0, FACE_Z);
+    face.receiveShadow = shadows;
+    face.userData.role = 'folder';
+    face.name = 'resume_folder';
+    this.body.add(face);
+    this.pickables.push(face);
+    this.hit = face;
 
-    // 封面背面：翻开来对着人，别让它是一块空白牛皮纸
-    const backTex = new THREE.CanvasTexture(paintCoverBack());
-    backTex.colorSpace = THREE.SRGBColorSpace;
-    backTex.anisotropy = 8;
-    this.textures.push(backTex);
-    const backMat = new THREE.MeshStandardMaterial({ map: backTex, roughness: 0.95, metalness: 0 });
-    this.mats.push(backMat);
-    const backPlaneGeo = new THREE.PlaneGeometry(FOLD_W * 0.9, FOLD_H * 0.9);
-    this.geoms.push(backPlaneGeo);
-    const coverBack = new THREE.Mesh(backPlaneGeo, backMat);
-    coverBack.rotation.y = Math.PI;
-    coverBack.position.set(FOLD_W / 2, 0, -0.0004);
-    this.coverPivot.add(coverBack);
+    // 三边压合折边：左、右、底。比袋面高一线，压出来的那道棱要看得见
+    const seamVGeo = new RoundedBoxGeometry(SEAM, FOLD_H - SEAM, 0.0012, 1, 0.0004);
+    const seamHGeo = new RoundedBoxGeometry(FOLD_W, SEAM, 0.0012, 1, 0.0004);
+    this.geoms.push(seamVGeo, seamHGeo);
+    for (const sx of [-1, 1]) {
+      const seam = new THREE.Mesh(seamVGeo, kraftSeamMat);
+      seam.position.set(sx * (FOLD_W / 2 - SEAM / 2), SEAM / 2, FACE_Z + 0.0006);
+      seam.castShadow = shadows;
+      seam.receiveShadow = shadows;
+      this.body.add(seam);
+    }
+    const seamBottom = new THREE.Mesh(seamHGeo, kraftSeamMat);
+    seamBottom.position.set(0, -FOLD_H / 2 + SEAM / 2, FACE_Z + 0.0006);
+    seamBottom.castShadow = shadows;
+    seamBottom.receiveShadow = shadows;
+    this.body.add(seamBottom);
 
-    // 封面上的绕绳扣：一颗圆扣 + 一圈棉线
-    const discGeo = new THREE.CylinderGeometry(0.0115, 0.0115, 0.0026, 20);
-    this.geoms.push(discGeo);
-    const discMat = new THREE.MeshStandardMaterial({ color: 0xd8c9a8, roughness: 0.62 });
-    this.mats.push(discMat);
-    const disc = new THREE.Mesh(discGeo, discMat);
-    disc.rotation.x = Math.PI / 2;
-    disc.position.set(FOLD_W / 2 + 0.055, FOLD_H / 2 - 0.052, PANEL_T + 0.0032);
-    disc.castShadow = shadows;
-    this.coverPivot.add(disc);
+    // 袋口：里面那张纸的边缘露出来一点（袋口有三层纸的厚度）
+    const mouthGeo = new THREE.BoxGeometry(FOLD_W - SEAM * 2, 0.0024, 0.0018);
+    this.geoms.push(mouthGeo);
+    const mouth = new THREE.Mesh(mouthGeo, kraftDarkMat);
+    mouth.position.set(0, FOLD_H / 2 - 0.0028, FACE_Z - 0.0006);
+    mouth.castShadow = shadows;
+    this.body.add(mouth);
 
-    const threadGeo = new THREE.TubeGeometry(
-      new THREE.CatmullRomCurve3([
-        new THREE.Vector3(FOLD_W / 2 + 0.055, FOLD_H / 2 - 0.062, PANEL_T + 0.0034),
-        new THREE.Vector3(FOLD_W / 2 + 0.028, FOLD_H / 2 - 0.088, PANEL_T + 0.0034),
-        new THREE.Vector3(FOLD_W / 2 + 0.058, FOLD_H / 2 - 0.128, PANEL_T + 0.0034),
-        new THREE.Vector3(FOLD_W / 2 + 0.086, FOLD_H / 2 - 0.086, PANEL_T + 0.0034),
-        new THREE.Vector3(FOLD_W / 2 + 0.058, FOLD_H / 2 - 0.042, PANEL_T + 0.0034),
-      ]),
-      24,
-      0.0011,
-      6,
-      false
-    );
-    this.geoms.push(threadGeo);
-    const threadMat = new THREE.MeshStandardMaterial({ color: 0xe6dcc2, roughness: 0.95 });
+    // 「简 历」白标签：一张贴在袋面上的纸贴
+    const tagTex = new THREE.CanvasTexture(paintLabel());
+    tagTex.colorSpace = THREE.SRGBColorSpace;
+    tagTex.anisotropy = 8;
+    this.textures.push(tagTex);
+    const tagMat = new THREE.MeshStandardMaterial({ map: tagTex, color: 0xd9cdb4, roughness: 0.95 });
+    this.mats.push(tagMat);
+    const tagGeo = new THREE.PlaneGeometry(0.08, 0.031);
+    this.geoms.push(tagGeo);
+    const tag = new THREE.Mesh(tagGeo, tagMat);
+    tag.position.set(-0.05, 0.0, FACE_Z + 0.0012);
+    tag.rotation.z = -0.012;
+    tag.userData.role = 'folder';
+    this.body.add(tag);
+
+    // —— 顶部翻盖：沿袋口上缘整片掀起来 ——
+    this.coverPivot.position.set(0, FOLD_H / 2 - 0.0012, FLAP_Z);
+    this.body.add(this.coverPivot);
+
+    const flapHW = (FOLD_W - 0.004) / 2;
+    const flapShape = new THREE.Shape();
+    flapShape.moveTo(-flapHW, 0.0015);
+    flapShape.lineTo(flapHW, 0.0015);
+    flapShape.lineTo(flapHW, -FLAP_H + 0.014);
+    // 底边是浅 V：中间压得最低，跟真的档案袋一样
+    flapShape.quadraticCurveTo(flapHW * 0.5, -FLAP_H + 0.002, 0, -FLAP_H);
+    flapShape.quadraticCurveTo(-flapHW * 0.5, -FLAP_H + 0.002, -flapHW, -FLAP_H + 0.014);
+    flapShape.closePath();
+
+    const flapMat = new THREE.MeshStandardMaterial({
+      map: new THREE.CanvasTexture(paintFlap()),
+      color: 0xc2ad8b,
+      roughness: 0.96,
+      metalness: 0,
+    });
+    this.textures.push(flapMat.map as THREE.CanvasTexture);
+    (flapMat.map as THREE.CanvasTexture).colorSpace = THREE.SRGBColorSpace;
+    (flapMat.map as THREE.CanvasTexture).anisotropy = 8;
+    this.mats.push(flapMat);
+
+    const flapGeo = new THREE.ShapeGeometry(flapShape, 24);
+    remapFlapUV(flapGeo, flapHW);
+    this.geoms.push(flapGeo);
+    const flap = new THREE.Mesh(flapGeo, flapMat);
+    flap.castShadow = shadows;
+    flap.receiveShadow = shadows;
+    flap.userData.role = 'folder';
+    flap.name = 'resume_folder';
+    this.coverPivot.add(flap);
+    this.pickables.push(flap);
+
+    // 翻盖背面：掀起来正对镜头的那面，也是牛皮纸（有压合痕迹）
+    const flapBackTex = new THREE.CanvasTexture(paintFlapBack());
+    flapBackTex.colorSpace = THREE.SRGBColorSpace;
+    flapBackTex.anisotropy = 8;
+    this.textures.push(flapBackTex);
+    const flapBackMat = new THREE.MeshStandardMaterial({ map: flapBackTex, color: 0xb8a382, roughness: 0.97 });
+    this.mats.push(flapBackMat);
+    const flapBackGeo = new THREE.ShapeGeometry(flapShape, 24);
+    remapFlapUV(flapBackGeo, flapHW);
+    this.geoms.push(flapBackGeo);
+    const flapBack = new THREE.Mesh(flapBackGeo, flapBackMat);
+    flapBack.rotation.y = Math.PI;
+    flapBack.position.z = -0.0013;
+    flapBack.userData.role = 'folder';
+    this.coverPivot.add(flapBack);
+    this.pickables.push(flapBack);
+
+    // 绕线扣：翻盖上一颗、袋身下一颗，扣面一圈亮边 + 中间一个孔
+    const claspGeo = new THREE.CylinderGeometry(CLASP_R, CLASP_R * 1.04, 0.0018, 28);
+    const claspRingGeo = new THREE.TorusGeometry(CLASP_R * 0.74, 0.0011, 6, 26);
+    const claspHoleGeo = new THREE.CylinderGeometry(CLASP_R * 0.2, CLASP_R * 0.2, 0.0024, 12);
+    this.geoms.push(claspGeo, claspRingGeo, claspHoleGeo);
+    const claspMat = new THREE.MeshStandardMaterial({ color: 0xcbb08a, roughness: 0.5, metalness: 0.05 });
+    const claspRingMat = new THREE.MeshStandardMaterial({ color: 0xa88c63, roughness: 0.55 });
+    const claspHoleMat = new THREE.MeshStandardMaterial({ color: 0x2f2418, roughness: 0.9 });
+    this.mats.push(claspMat, claspRingMat, claspHoleMat);
+
+    const claspOnFlap = new THREE.Group();
+    const topDisc = new THREE.Mesh(claspGeo, claspMat);
+    topDisc.rotation.x = Math.PI / 2;
+    topDisc.castShadow = shadows;
+    const topRing = new THREE.Mesh(claspRingGeo, claspRingMat);
+    topRing.position.z = 0.001;
+    const topHole = new THREE.Mesh(claspHoleGeo, claspHoleMat);
+    topHole.rotation.x = Math.PI / 2;
+    claspOnFlap.add(topDisc, topRing, topHole);
+    claspOnFlap.position.set(CLASP_X, -FLAP_H * 0.62, 0.0014);
+    this.coverPivot.add(claspOnFlap);
+
+    const claspY = FOLD_H / 2 - FLAP_H - 0.016;
+    const claspOnBody = new THREE.Group();
+    const lowDisc = new THREE.Mesh(claspGeo, claspMat);
+    lowDisc.rotation.x = Math.PI / 2;
+    lowDisc.castShadow = shadows;
+    const lowRing = new THREE.Mesh(claspRingGeo, claspRingMat);
+    lowRing.position.z = 0.001;
+    const lowHole = new THREE.Mesh(claspHoleGeo, claspHoleMat);
+    lowHole.rotation.x = Math.PI / 2;
+    claspOnBody.add(lowDisc, lowRing, lowHole);
+    claspOnBody.position.set(CLASP_X, claspY, FACE_Z + 0.0012);
+    this.body.add(claspOnBody);
+
+    // 棉线：两个扣之间交叉绕成 8 字，末端留一截线头垂在扣上
+    const threadMat = new THREE.MeshStandardMaterial({ color: 0xefe7d6, roughness: 0.98 });
     this.mats.push(threadMat);
-    const thread = new THREE.Mesh(threadGeo, threadMat);
-    thread.castShadow = shadows;
-    this.coverPivot.add(thread);
+    const yA = FOLD_H / 2 - FLAP_H * 0.62;
+    this.threadGroup.position.set(0, claspY, 0);
+    this.body.add(this.threadGroup);
+    const strand = (pts: THREE.Vector3[]) => {
+      const curve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(p.x, p.y - claspY, p.z)));
+      const geo = new THREE.TubeGeometry(curve, 36, 0.00055, 5, false);
+      this.geoms.push(geo);
+      const m = new THREE.Mesh(geo, threadMat);
+      m.castShadow = shadows;
+      this.threadGroup.add(m);
+    };
+    const zOnFlap = FLAP_Z + 0.0014;
+    const zOnBody = FACE_Z + 0.0017;
+    strand([
+      new THREE.Vector3(CLASP_X - 0.003, yA + 0.005, zOnFlap),
+      new THREE.Vector3(CLASP_X - 0.018, yA - 0.016, zOnFlap - 0.0002),
+      new THREE.Vector3(CLASP_X - 0.011, claspY + 0.02, zOnBody + 0.0002),
+      new THREE.Vector3(CLASP_X + 0.002, claspY + 0.001, zOnBody),
+    ]);
+    strand([
+      new THREE.Vector3(CLASP_X + 0.003, yA + 0.005, zOnFlap),
+      new THREE.Vector3(CLASP_X + 0.019, yA - 0.018, zOnFlap - 0.0002),
+      new THREE.Vector3(CLASP_X + 0.012, claspY + 0.018, zOnBody + 0.0002),
+      new THREE.Vector3(CLASP_X - 0.002, claspY + 0.001, zOnBody),
+    ]);
+    strand([
+      new THREE.Vector3(CLASP_X + 0.001, claspY + 0.001, zOnBody),
+      new THREE.Vector3(CLASP_X + 0.009, claspY - 0.02, zOnBody),
+      new THREE.Vector3(CLASP_X + 0.004, claspY - 0.042, zOnBody),
+    ]);
 
-    // —— 两页 A4 简历 ——
-    const sheetMatA = this.makeSheetMaterial(paintResumePage(0), shadows);
-    const sheetMatB = this.makeSheetMaterial(paintResumePage(1), shadows);
-    this.buildSheet(this.sheetAPivot, this.sheets, sheetMatA, SHEET_Z_A, shadows);
-    this.buildSheet(this.sheetBPivot, this.sheets, sheetMatB, SHEET_Z_B, shadows);
+    // —— 两页 A4 简历：后台传了 PDF 就贴 PDF 那几页，否则用内置的文字排版 ——
+    const uploaded = opts.pages ?? [];
+    this.pageCount = uploaded.length > 0 ? uploaded.length : 2;
+    const pageA = uploaded[0] ?? paintResumePage(0);
+    const pageB = uploaded[1] ?? (uploaded.length > 0 ? pageA : paintResumePage(1));
+    this.pageCanvases = uploaded;
+    this.sheetMatA = this.makeSheetMaterial(pageA, shadows);
+    this.sheetMatB = this.makeSheetMaterial(pageB, shadows);
+    this.buildSheet(this.sheetAPivot, this.sheets, this.sheetMatA, SHEET_Z_A, shadows);
+    this.buildSheet(this.sheetBPivot, this.sheets, this.sheetMatB, SHEET_Z_B, shadows);
 
     this.group.add(this.body, this.sheets);
     parent.add(this.group);
@@ -241,7 +358,7 @@ export class ResumeFolder {
     this.pickables.push(sheet);
   }
 
-  private makeSheetMaterial(canvas: HTMLCanvasElement, shadows: boolean): THREE.Material {
+  private makeSheetMaterial(canvas: HTMLCanvasElement, shadows: boolean): THREE.MeshStandardMaterial {
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 8;
@@ -279,6 +396,7 @@ export class ResumeFolder {
     this.focused = true;
     this.turnTarget = 0;
     this.turnT = 0;
+    this.pendingSwap = false;
   }
 
   public flyHome(duration = 0.66): void {
@@ -288,6 +406,8 @@ export class ResumeFolder {
     this.flightT = 0;
     this.flightDuration = duration;
     this.focused = false;
+    // 收回口袋时翻回第一页，不然第二页会停在袋面外
+    this.turnTarget = 0;
   }
 
   public isFocused(): boolean {
@@ -299,8 +419,31 @@ export class ResumeFolder {
   }
 
   /** 点纸张：翻到下一页 / 翻回来 */
+  /** 里面有没有第二页可翻（只有一页的 PDF 就别提示「点纸张翻页」） */
+  public canFlip(): boolean {
+    return this.pageCount > 1;
+  }
+
   public flipPage(): void {
+    // 只有一页（后台那份 PDF 只有一页）就别翻，翻过去是同一张纸
+    if (this.pageCount < 2) return;
     this.turnTarget = this.turnTarget > 0.5 ? 0 : 1;
+    this.pendingSwap = true;
+  }
+
+  /** 翻页停下后，把刚转到背面的那张纸换成还没读到的那一页（PDF 三页以上才用得到） */
+  private mountPendingPage(): void {
+    if (!this.pendingSwap) return;
+    if (this.turnT !== this.turnTarget) return; // 还在翻，等它停稳
+    this.pendingSwap = false;
+    const canvas = this.pageCanvases[this.nextPageIndex];
+    if (!canvas) return;
+    this.nextPageIndex += 1;
+    const mat = this.turnTarget === 1 ? this.sheetMatA : this.sheetMatB;
+    const tex = mat?.map;
+    if (!tex) return;
+    tex.image = canvas;
+    tex.needsUpdate = true;
   }
 
   public pick(raycaster: THREE.Raycaster): ResumePick {
@@ -360,18 +503,21 @@ export class ResumeFolder {
     if (this.turnT < this.turnTarget) this.turnT = Math.min(this.turnTarget, this.turnT + turnSpeed);
     else if (this.turnT > this.turnTarget) this.turnT = Math.max(this.turnTarget, this.turnT - turnSpeed);
 
+    this.mountPendingPage();
+
     const coverEase = easeInOut(this.coverT);
     const sheetEase = easeInOut(this.sheetT);
     const turnEase = easeInOut(this.turnT);
 
-    this.coverPivot.rotation.y = COVER_OPEN * coverEase;
-    // 盖子翻开后往袋子后面沉下去一点，别整片糊在画面左侧抢戏
-    this.coverPivot.position.z = PANEL_T + 0.0016 - 0.052 * coverEase;
-    this.coverPivot.position.y = -0.022 * coverEase;
-    this.coverPivot.rotation.z = -0.12 * coverEase;
+    this.coverPivot.rotation.x = FLAP_OPEN * coverEase;
+    // 解开绕线：线往袋身扣上缩回去，不留一根悬空的"提手"
+    this.threadGroup.scale.set(1, 1 - 0.66 * coverEase, 1);
+    // 翻盖掀到一半时整体往前递一点，像纸片被手指带起来，不至于糊在袋口
+    this.coverPivot.position.z = FLAP_Z + 0.016 * coverEase;
+    this.coverPivot.position.y = FOLD_H / 2 - 0.0012 + 0.004 * coverEase;
 
-    // 袋子往后下方让一点，纸往前浮出来
-    this.body.position.set(0, -0.018 * sheetEase, -0.05 * sheetEase);
+    // 袋子往后下方让一点，让抽出来的纸占满画面
+    this.body.position.set(0, -0.02 * sheetEase, -0.05 * sheetEase);
     this.body.rotation.x = 0.06 * sheetEase;
 
     // 第一页退到第二页后面（不是像书本那样绕脊翻：翘起来的下半页会穿到前面去）
@@ -381,8 +527,16 @@ export class ResumeFolder {
     this.sheetAPivot.position.z = SHEET_Z_A - 0.014 * turnEase;
     // 第二页顶到最前面
     this.sheetBPivot.position.z = SHEET_Z_B + (SHEET_Z_A + 0.0016 - SHEET_Z_B) * turnEase;
-    // 翻页瞬间两张纸一起往前浮一点，"抽换"的手感
-    this.sheets.position.set(0, 0.014 * sheetEase, 0.03 * sheetEase + 0.005 * Math.sin(Math.PI * turnEase));
+    // 抽纸：前半段竖直往上拔出袋口（露出得越多越好），后半段整体往前递到袋外
+    const lift = Math.min(1, sheetEase / 0.55);
+    const forward = Math.max(0, (sheetEase - 0.5) / 0.5);
+    const rise = easeInOut(lift) * 0.335;
+    const drop = easeInOut(forward) * 0.335;
+    this.sheets.position.set(
+      0,
+      rise - drop,
+      easeInOut(forward) * 0.026 + 0.004 * Math.sin(Math.PI * turnEase)
+    );
   }
 
   public dispose(): void {
@@ -404,103 +558,289 @@ function easeInOut(t: number): number {
 // ———————————————————— 贴图绘制 ————————————————————
 
 const FONT = '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
+const SONG = '"Songti SC", "STSong", "SimSun", serif';
 
-/** 封面印刷：牛皮纸底色 + 白色标签 +「简 历」 */
-function paintCover(): HTMLCanvasElement {
+/** 铺一层牛皮纸：底色 + 斑驳 + 纤维 + 边缘压暗 */
+function kraftBase(ctx: CanvasRenderingContext2D, W: number, H: number, seedTone: number): void {
+  ctx.fillStyle = '#b2874f';
+  ctx.fillRect(0, 0, W, H);
+
+  // 大块的深浅不均（纸浆分布本来就匀不了）
+  for (let i = 0; i < 26; i++) {
+    const r = 90 + Math.random() * 260;
+    const cx = Math.random() * W;
+    const cy = Math.random() * H;
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+    const dark = Math.random() > 0.45;
+    g.addColorStop(0, dark ? 'rgba(122,86,44,0.10)' : 'rgba(240,219,180,0.10)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+  }
+
+  // 纸纤维：横向短丝
+  ctx.globalAlpha = 0.5;
+  for (let i = 0; i < 1600; i++) {
+    const x = Math.random() * W;
+    const y = Math.random() * H;
+    const w = 4 + Math.random() * 46;
+    ctx.fillStyle = Math.random() > 0.5 ? 'rgba(120,84,42,0.10)' : 'rgba(246,226,190,0.09)';
+    ctx.fillRect(x, y, w, 1.2);
+  }
+  // 一点点粗纤维
+  for (let i = 0; i < 220; i++) {
+    const x = Math.random() * W;
+    const y = Math.random() * H;
+    ctx.strokeStyle = Math.random() > 0.5 ? 'rgba(108,74,36,0.16)' : 'rgba(250,232,198,0.14)';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.quadraticCurveTo(x + 10, y - 2 + Math.random() * 4, x + 20 + Math.random() * 26, y + Math.random() * 3);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+
+  // 边缘压暗 + 少量白毛边：纸是裁出来的，边口会泛白
+  const vg = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.32, W / 2, H / 2, Math.max(W, H) * 0.72);
+  vg.addColorStop(0, 'rgba(0,0,0,0)');
+  vg.addColorStop(1, 'rgba(58,38,16,0.22)');
+  ctx.fillStyle = vg;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.globalAlpha = 0.5 + seedTone * 0.1;
+  ctx.strokeStyle = 'rgba(246,232,206,0.5)';
+  ctx.lineWidth = 1.4;
+  ctx.strokeRect(1.2, 1.2, W - 2.4, H - 2.4);
+  ctx.globalAlpha = 1;
+}
+
+/**
+ * 袋身正面：「档 案 袋」四个宋体字、题名横线、竖排编号、右下红章。
+ * 上面那块（顶部约 1/5）会被翻盖盖住，所以只在那儿留一枚斜盖的淡章。
+ */
+function paintFolderFace(): HTMLCanvasElement {
   const W = 1024;
   const H = 1400;
   const c = document.createElement('canvas');
   c.width = W;
   c.height = H;
   const ctx = c.getContext('2d')!;
+  kraftBase(ctx, W, H, 0);
 
-  ctx.fillStyle = '#b08a55';
-  ctx.fillRect(0, 0, W, H);
+  // 三边压合的那道线（距边 SEAM）
+  const seamX = Math.round((SEAM / FOLD_W) * W);
+  const seamY = Math.round((SEAM / FOLD_H) * H);
+  ctx.strokeStyle = 'rgba(92,62,28,0.5)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(seamX, seamY, W - seamX * 2, H - seamY * 2);
+  ctx.strokeStyle = 'rgba(250,234,206,0.35)';
+  ctx.lineWidth = 1.4;
+  ctx.strokeRect(seamX + 2, seamY + 2, W - (seamX + 2) * 2, H - (seamY + 2) * 2);
 
-  // 纸纤维：一点点斑驳，别让牛皮纸太平
-  ctx.globalAlpha = 0.06;
-  for (let i = 0; i < 900; i++) {
-    const x = Math.random() * W;
-    const y = Math.random() * H;
-    const w = 6 + Math.random() * 42;
-    ctx.fillStyle = Math.random() > 0.5 ? '#7a5a30' : '#f0dfbe';
-    ctx.fillRect(x, y, w, 1.4);
-  }
-  ctx.globalAlpha = 1;
+  // 翻盖压过的那一圈痕
+  const flapPx = Math.round((FLAP_H / FOLD_H) * H);
+  ctx.strokeStyle = 'rgba(88,58,24,0.28)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(seamX, flapPx + 4);
+  ctx.quadraticCurveTo(W / 2, flapPx + 26, W - seamX, flapPx + 4);
+  ctx.stroke();
 
-  // 印刷边框
-  ctx.strokeStyle = '#8a6a3d';
-  ctx.lineWidth = 7;
-  ctx.strokeRect(46, 46, W - 92, H - 92);
-
-  // 白色标签
-  const lw = 470;
-  const lh = 250;
-  const lx = (W - lw) / 2;
-  const ly = 330;
-  ctx.fillStyle = '#efe7d4';
-  ctx.fillRect(lx, ly, lw, lh);
-  ctx.strokeStyle = '#2d241b';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(lx + 12, ly + 12, lw - 24, lh - 24);
-
-  ctx.fillStyle = '#1f1a14';
-  ctx.font = `700 132px ${FONT}`;
+  // 盖住那块里的一枚斜章（翻起来才看得见）
+  ctx.save();
+  ctx.translate(690, 150);
+  ctx.rotate(-0.22);
+  ctx.globalAlpha = 0.22;
+  ctx.strokeStyle = '#a3352b';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.arc(0, 0, 92, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(0, 0, 78, 0, Math.PI * 2);
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = '#a3352b';
+  ctx.font = `700 46px ${SONG}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('简 历', W / 2, ly + lh / 2 - 18);
+  ctx.fillText('归 档', 0, -6);
+  ctx.font = `500 26px ${SONG}`;
+  ctx.fillText('PERSONAL', 0, 46);
+  ctx.restore();
 
-  ctx.font = `500 34px ${FONT}`;
-  ctx.fillStyle = '#6d5a40';
-  ctx.fillText('RESUME · A4', W / 2, ly + lh / 2 + 78);
+  // 主标题
+  ctx.fillStyle = 'rgba(36,26,14,0.86)';
+  ctx.font = `700 96px ${SONG}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.letterSpacing = '34px';
+  ctx.fillText('档 案 袋', W / 2 - 15, 470);
+  ctx.letterSpacing = '0px';
+
+  // 一条长横线 + 小字「题　名」
+  ctx.strokeStyle = 'rgba(46,32,16,0.5)';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.moveTo(150, 604);
+  ctx.lineTo(W - 150, 604);
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(46,32,16,0.5)';
+  ctx.font = `500 34px ${SONG}`;
+  ctx.textAlign = 'left';
+  ctx.fillText('题　名', 150, 574);
+
+  // 竖排「编　号」两栏
+  ctx.save();
+  ctx.translate(W - 96, 700);
+  ctx.font = `500 34px ${SONG}`;
+  ctx.textAlign = 'center';
+  const col = ['编', '号'];
+  col.forEach((ch, i) => ctx.fillText(ch, 0, i * 46));
+  ctx.restore();
+
+  // 右下红章
+  ctx.save();
+  ctx.translate(806, 1210);
+  ctx.rotate(-0.15);
+  ctx.globalAlpha = 0.5;
+  ctx.strokeStyle = '#a8352a';
+  ctx.fillStyle = '#a8352a';
+  ctx.lineWidth = 7;
+  ctx.beginPath();
+  ctx.arc(0, 0, 108, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.arc(0, 0, 94, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.font = `700 52px ${SONG}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('个 人', 0, -22);
+  ctx.fillText('档 案', 0, 34);
+  ctx.font = `500 20px ${SONG}`;
+  ctx.fillText('RESUME', 0, 84);
+  ctx.restore();
 
   // 底部小字
-  ctx.font = `500 40px ${FONT}`;
-  ctx.fillStyle = '#7a5f3b';
+  ctx.fillStyle = 'rgba(52,36,18,0.55)';
+  ctx.font = `400 30px ${SONG}`;
   ctx.textAlign = 'left';
-  ctx.fillText('个人档案', 110, H - 210);
-  ctx.font = `400 30px ${FONT}`;
-  ctx.fillStyle = '#8a6f49';
-  ctx.fillText('PRODUCT · INTERACTION · 2026', 110, H - 160);
+  ctx.fillText('请勿折叠 · 勿受潮', 150, 1300);
+  ctx.textAlign = 'right';
+  ctx.fillText('保存期限　长期', W - 150, 1300);
 
   return c;
 }
 
-/** 封面背面：牛皮纸 + 一枚淡淡的档案戳 */
-function paintCoverBack(): HTMLCanvasElement {
+/** 翻盖正面：牛皮纸 + 一圈压合线 + 扣子周围的压痕，几乎不印字 */
+function paintFlap(): HTMLCanvasElement {
   const W = 1024;
-  const H = 1400;
+  const H = Math.round((FLAP_H / FOLD_H) * 1400); // 284
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext('2d')!;
+  kraftBase(ctx, W, H, 1);
+
+  // 压合边（翻盖四周压出来的那圈）
+  const pad = 26;
+  ctx.strokeStyle = 'rgba(92,62,28,0.38)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(pad, pad, W - pad * 2, H - pad * 2);
+
+  // 扣子底下的压痕
+  const cx = ((CLASP_X + (FOLD_W - 0.004) / 2) / (FOLD_W - 0.004)) * W;
+  const cy = H * 0.52;
+  ctx.strokeStyle = 'rgba(80,52,22,0.32)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 44, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 右侧竖排小字
+  ctx.fillStyle = 'rgba(48,32,14,0.45)';
+  ctx.font = `500 22px ${SONG}`;
+  ctx.textAlign = 'center';
+  ['卷', '宗'].forEach((ch, i) => ctx.fillText(ch, W - 92, H * 0.5 + i * 30));
+
+  return c;
+}
+
+/** 翻盖背面：掀起来正对镜头的那面，纸色略深，有一条折痕 + 一枚淡印 */
+function paintFlapBack(): HTMLCanvasElement {
+  const W = 1024;
+  const H = Math.round((FLAP_H / FOLD_H) * 1400);
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext('2d')!;
+  kraftBase(ctx, W, H, 2);
+
+  // 折痕
+  ctx.strokeStyle = 'rgba(70,46,20,0.26)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(40, H * 0.34);
+  ctx.lineTo(W - 40, H * 0.32);
+  ctx.stroke();
+
+  // 淡淡的印刷
+  ctx.save();
+  ctx.globalAlpha = 0.5;
+  ctx.fillStyle = 'rgba(56,38,18,0.5)';
+  ctx.font = `500 30px ${SONG}`;
+  ctx.textAlign = 'center';
+  ctx.fillText('个 人 档 案 · 请 勿 折 叠', W / 2, H * 0.66);
+  ctx.font = `400 20px ${FONT}`;
+  ctx.fillText('PERSONAL DOSSIER', W / 2, H * 0.82);
+  ctx.restore();
+
+  return c;
+}
+
+/** 袋面上那张白标签：手写「简 历」+ 双线框，纸边有点翘 */
+function paintLabel(): HTMLCanvasElement {
+  const W = 512;
+  const H = 200;
   const c = document.createElement('canvas');
   c.width = W;
   c.height = H;
   const ctx = c.getContext('2d')!;
 
-  ctx.fillStyle = '#a8804f';
+  ctx.fillStyle = '#f2ead8';
   ctx.fillRect(0, 0, W, H);
-  ctx.globalAlpha = 0.05;
-  for (let i = 0; i < 700; i++) {
-    ctx.fillStyle = Math.random() > 0.5 ? '#6a4c26' : '#e8d4ac';
-    ctx.fillRect(Math.random() * W, Math.random() * H, 6 + Math.random() * 40, 1.3);
+  ctx.globalAlpha = 0.08;
+  for (let i = 0; i < 160; i++) {
+    ctx.fillStyle = Math.random() > 0.5 ? '#9a8f76' : '#ffffff';
+    ctx.fillRect(Math.random() * W, Math.random() * H, 1.6, 1.6);
   }
   ctx.globalAlpha = 1;
 
-  // 中间一枚圆角戳
-  ctx.save();
-  ctx.translate(W / 2, H / 2);
-  ctx.rotate(-0.04);
-  ctx.strokeStyle = 'rgba(74,52,26,0.5)';
-  ctx.lineWidth = 6;
-  ctx.strokeRect(-320, -150, 640, 300);
-  ctx.fillStyle = 'rgba(74,52,26,0.62)';
-  ctx.font = `700 58px ${FONT}`;
+  ctx.strokeStyle = 'rgba(38,30,20,0.75)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(18, 18, W - 36, H - 36);
+  ctx.lineWidth = 1.4;
+  ctx.strokeRect(30, 30, W - 60, H - 60);
+
+  ctx.fillStyle = 'rgba(28,22,14,0.88)';
+  ctx.font = `700 104px ${SONG}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('个人档案', 0, -46);
-  ctx.font = `500 34px ${FONT}`;
-  ctx.fillText('CAREER DOSSIER', 0, 22);
-  ctx.font = `400 26px ${FONT}`;
-  ctx.fillText('PRODUCT · INTERACTION · DESIGN', 0, 78);
-  ctx.restore();
+  ctx.letterSpacing = '16px';
+  ctx.fillText('简 历', W / 2 - 8, H / 2 + 2);
+  ctx.letterSpacing = '0px';
 
   return c;
+}
+
+/** 翻盖是挖出来的形状（底边浅 V），默认 UV 用的是世界坐标，这里换成 0..1 */
+function remapFlapUV(geo: THREE.BufferGeometry, halfW: number): void {
+  const pos = geo.attributes.position;
+  const uv = geo.attributes.uv as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    uv.setXY(i, (pos.getX(i) + halfW) / (halfW * 2), 1 + pos.getY(i) / FLAP_H);
+  }
+  uv.needsUpdate = true;
 }

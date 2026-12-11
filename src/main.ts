@@ -3,7 +3,7 @@ import { DeskExperience } from './scene/DeskExperience';
 import { ProjectReader } from './ui/ProjectReader';
 import { detectQuality, hasWebGL, LITE_PAGE_URL } from './config/quality';
 import { mountCalculatorFab } from './ui/CalculatorWidget';
-import { loadCatalog } from './config/catalog';
+import { loadCatalog, getResumePdf } from './config/catalog';
 
 // 没有 WebGL（老设备、内嵌浏览器、禁用了硬件加速）时，直接走纯 HTML 简版页，
 // 不留一个白屏或一句「加载失败」给访客。
@@ -14,6 +14,13 @@ if (!hasWebGL()) {
 async function boot(): Promise<void> {
   // 先把后台新增的磁带、软盘拉进来（后台没开就只用内置内容），再搭场景
   await loadCatalog();
+
+  // 档案袋里的简历：后台传过 PDF 就把每页画成纸面，没传就用内置那份文字排版。
+  // pdf.js 体积不小，只有真传了 PDF 才去加载它。
+  const resumePdf = getResumePdf();
+  const resumePages = resumePdf
+    ? await import('./config/resumePdf').then((m) => m.loadResumePdf(resumePdf.pdfUrl))
+    : [];
 
 const quality = detectQuality();
 
@@ -33,6 +40,9 @@ const deckHudTape = document.getElementById('deck-hud-tape') as HTMLSpanElement;
 const deckHudVol = document.getElementById('deck-hud-vol') as HTMLSpanElement;
 const soundToggleBtn = document.getElementById('sound-toggle') as HTMLButtonElement;
 const soundToggleLabel = document.getElementById('sound-toggle-label') as HTMLSpanElement;
+
+/** 场景实例。档案袋是 GLB 加载完才建的，所以「能不能翻页」得等进来再问它 */
+let deskRef: DeskExperience | null = null;
 
 const DECK_STATE_TEXT: Record<string, string> = {
   stop: '■ 已停止',
@@ -74,6 +84,10 @@ const experience = new DeskExperience(canvas, {
     returnDeskBtn.hidden = !isCloseView;
     windowHint.hidden = mode !== 'window';
     resumeHint.hidden = mode !== 'resume';
+    if (mode === 'resume') {
+      resumeHint.textContent =
+        (deskRef?.resumeCanFlip() ?? true) ? '点纸张翻到下一页 · Esc 返回桌面' : 'Esc 返回桌面';
+    }
     deckHud.hidden = mode !== 'deck';
     if (mode !== 'desk') {
       onboardingHint.hidden = true;
@@ -103,7 +117,9 @@ const experience = new DeskExperience(canvas, {
   onZoomImage(src, caption) {
     reader.openLightbox(src, caption);
   },
-}, quality);
+}, quality, resumePages);
+
+deskRef = experience;
 
 // 手机端：桌面上那台计算器在画面里太小，给一个悬浮入口把同一个计算器叫到眼前
 const calculatorWidget = mountCalculatorFab(document.body);

@@ -1,7 +1,6 @@
 import { BUILTIN_PROJECTS, type ProjectItem } from './projects';
 import { BUILTIN_TAPES, tapeFromRemote, type TapeSpec } from './tapeArt';
-import { applyResume } from './resume';
-import type { CatalogResponse, RemoteFloppy } from '../types/catalog';
+import type { CatalogResponse, RemoteFloppy, RemoteResume } from '../types/catalog';
 
 /**
  * 运行时目录 = 内置内容 + 后台上传的内容。
@@ -13,9 +12,12 @@ import type { CatalogResponse, RemoteFloppy } from '../types/catalog';
 
 let projects: ProjectItem[] = [...BUILTIN_PROJECTS];
 let tapes: TapeSpec[] = [...BUILTIN_TAPES];
+/** 后台上传的那份简历 PDF；没有就是 null */
+let resumePdf: RemoteResume | null = null;
 
 export const getProjects = (): ProjectItem[] => projects;
 export const getTapes = (): TapeSpec[] => tapes;
+export const getResumePdf = (): RemoteResume | null => resumePdf;
 
 export function getProjectById(id: string): ProjectItem | undefined {
   return projects.find((p) => p.id === id || p.slug === id);
@@ -60,8 +62,8 @@ export async function loadCatalog(): Promise<void> {
     if (!Array.isArray(data.tapes) || !Array.isArray(data.floppies)) return;
     projects = [...BUILTIN_PROJECTS, ...data.floppies.map(floppyToProject)];
     tapes = [...BUILTIN_TAPES, ...data.tapes.map(tapeFromRemote)];
-    // 后台改过简历就盖掉内置那份；没改过保持默认
-    applyResume(data.resume);
+    // 后台传过简历 PDF 就贴 PDF，没传就保持内置那份文字排版
+    resumePdf = data.resume && typeof data.resume.pdfUrl === 'string' ? data.resume : null;
   } catch {
     // 后台没开 / 纯静态托管：只用内置内容
   }
