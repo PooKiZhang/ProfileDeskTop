@@ -38,6 +38,10 @@ interface Win {
   project: ProjectItem | null;
   /** 由插软盘打开的页面：退盘时跟着关 */
   fromTape: boolean;
+  /** 点右上角缩放框放大到整块屏幕了没 */
+  zoomed?: boolean;
+  /** 放大之前的窗口框，再点一次缩放框还原 */
+  restore?: Rect | null;
   scroll: number;
   targetScroll: number;
   maxScroll: number;
@@ -204,7 +208,12 @@ export class CrtDisplayRenderer {
     if (drag) {
       const nx = px - drag.dx;
       const ny = py - drag.dy;
-      if (Math.abs(nx - drag.win.x) + Math.abs(ny - drag.win.y) > 3) drag.moved = true;
+      if (Math.abs(nx - drag.win.x) + Math.abs(ny - drag.win.y) > 3) {
+        drag.moved = true;
+        // 拖过已经铺满的窗口：维持当前宽高，但缩放状态清掉，下次点缩放框重新铺满
+        drag.win.zoomed = false;
+        drag.win.restore = null;
+      }
       drag.win.x = Math.max(40 - drag.win.w, Math.min(this.width - 40, nx));
       drag.win.y = Math.max(MENU_H, Math.min(this.height - TITLE_H, ny));
       this.dirty = true;
@@ -357,6 +366,33 @@ export class CrtDisplayRenderer {
     this.dirty = true;
   }
 
+  /**
+   * 经典 Mac 的缩放框：把窗口放大到铺满整块屏幕（菜单栏下面到底边留一圈），
+   * 再点一次回到原来的位置和大小。放大后长图能直接占满屏幕看细节。
+   */
+  private toggleWindowZoom(win: Win): void {
+    if (win.zoomed) {
+      const r = win.restore;
+      if (r) {
+        win.x = r.x;
+        win.y = r.y;
+        win.w = r.w;
+        win.h = r.h;
+      }
+      win.zoomed = false;
+      win.restore = null;
+    } else {
+      win.restore = { x: win.x, y: win.y, w: win.w, h: win.h };
+      win.x = 12;
+      win.y = MENU_H + 6;
+      win.w = this.width - 24;
+      win.h = this.height - (MENU_H + 6) - 12;
+      win.zoomed = true;
+    }
+    this.bringToFront(win);
+    this.dirty = true;
+  }
+
   /** 最上面那扇浏览器窗口（有项目的） */
   private focusedPage(): Win | null {
     for (let i = this.windows.length - 1; i >= 0; i--) {
@@ -391,6 +427,9 @@ export class CrtDisplayRenderer {
       this.openItem(this.childButtons.get(id) ?? null);
     } else if (id.startsWith('win_close_')) {
       this.closeWindow(id.slice('win_close_'.length));
+    } else if (id.startsWith('win_zoom_')) {
+      const win = this.windows.find((w) => `win_zoom_${w.key}` === id);
+      if (win) this.toggleWindowZoom(win);
     } else if (id.startsWith('win_body_') || id.startsWith('win_title_')) {
       const win = this.windows.find((w) => `win_body_${w.key}` === id || `win_title_${w.key}` === id);
       if (win) this.bringToFront(win);
@@ -601,9 +640,18 @@ export class CrtDisplayRenderer {
   private drawWindow(win: Win, focused: boolean): void {
     // 整扇窗先占位：点在窗体上 = 把它提到最前
     this.buttons.push({ id: `win_body_${win.key}`, x: win.x, y: win.y, w: win.w, h: win.h, label: win.title });
-    this.drawChrome(win.x, win.y, win.w, win.h, win.title, focused);
+    this.drawChrome(win.x, win.y, win.w, win.h, win.title, focused, win.zoomed === true);
     this.buttons.push({ id: `win_title_${win.key}`, x: win.x, y: win.y, w: win.w, h: TITLE_H, label: win.title });
     this.buttons.push({ id: `win_close_${win.key}`, x: win.x + 4, y: win.y + 2, w: 26, h: TITLE_H - 2, label: '关闭' });
+    // 右上角缩放框：在显示器里放大到满屏 / 再点还原
+    this.buttons.push({
+      id: `win_zoom_${win.key}`,
+      x: win.x + win.w - 29,
+      y: win.y + 3,
+      w: 24,
+      h: TITLE_H - 5,
+      label: win.zoomed ? '还原窗口' : '放大窗口',
+    });
 
     const body: Rect = { x: win.x + 2, y: win.y + TITLE_H + 1, w: win.w - 4, h: win.h - TITLE_H - 3 };
     if (win.kind === 'finder') this.drawFinder(win, body);
@@ -613,7 +661,7 @@ export class CrtDisplayRenderer {
   }
 
   /** 经典窗口外框：硬阴影 + 黑白条纹标题栏 + 关窗框 / 缩放框 + 黑边框 */
-  private drawChrome(x: number, y: number, w: number, h: number, title: string, focused: boolean): void {
+  private drawChrome(x: number, y: number, w: number, h: number, title: string, focused: boolean, zoomed = false): void {
     const ctx = this.ctx;
     const ink = focused ? INK : '#a9a9a9';
 
@@ -645,6 +693,8 @@ export class CrtDisplayRenderer {
     ctx.strokeRect(x + 10, y + 7, 13, 13);
     ctx.strokeRect(x + w - 23, y + 7, 13, 13);
     ctx.strokeRect(x + w - 20, y + 10, 7, 7);
+    // 已经铺满屏幕时，缩放框里的小方块实心，一眼看出「再点一下就还原」
+    if (zoomed) ctx.fillRect(x + w - 20, y + 10, 7, 7);
 
     ctx.lineWidth = 2;
     ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
