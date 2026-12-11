@@ -166,6 +166,8 @@ export const SITE_CONFIG = {
     deskPosition: [-0.787, 1.240, 0.188] as [number, number, number],
     deskTarget: [-0.45, 1.13, -0.90] as [number, number, number],
     deskFov: 45,
+    // 默认机位相对显示器中心的整体平移：往左下挪一点，把桌面左前角的磁带机一组留在画面里
+    deskFramingOffset: [-0.17, -0.05, 0] as [number, number, number],
     // 推近复古电脑大显示器正前方：显示器位于 (-0.45, 1.13, -0.90)
     monitorPosition: [-0.45, 1.13, -0.33] as [number, number, number],
     monitorTarget: [-0.45, 1.13, -0.90] as [number, number, number],

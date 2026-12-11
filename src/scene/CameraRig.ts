@@ -115,8 +115,11 @@ export class CameraRig {
         screenForward.set(0, 0, 1);
       }
 
-      this.deskTarget.copy(center);
-      this.deskPos.copy(center).add(defaultOffset);
+      // 默认机位整体往左下挪一点：磁带机和磁带盒放在桌面左前角，
+      // 不挪的话这一组会被画面左边缘和下边缘切掉一半
+      const framing = new THREE.Vector3(...SITE_CONFIG.camera.deskFramingOffset);
+      this.deskTarget.copy(center).add(framing);
+      this.deskPos.copy(center).add(defaultOffset).add(framing);
 
       this.monitorTarget.copy(center);
       // 屏幕特写距离：0.57 → 0.44。屏幕在画面里的占比从约 54% 宽提到约 73% 宽，

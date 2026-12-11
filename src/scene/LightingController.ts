@@ -6,6 +6,9 @@ import * as THREE from 'three';
  * 2. 桌面黑色弹簧工业台灯：严格沿金属灯罩开口方向投射锥形暖光，配备近距高精度阴影（near=0.025m），绝不穿透金属灯罩向后墙漏光
  * 3. 右侧阅读角暖光布艺落地灯（可独立开关）
  */
+/** 台灯聚光强度：再亮一档，桌面左前角那一片（档案袋、磁带机）就会白成一片，看不清细节 */
+const LAMP_SPOT_INTENSITY = 5.6;
+
 export class LightingController {
   private readonly lampSpot: THREE.SpotLight;
   private readonly lampDeskBounce: THREE.PointLight;
@@ -44,7 +47,7 @@ export class LightingController {
     scene.add(roomBounce);
 
     // 3. 桌面工业台灯锥形聚光灯：严格受金属灯罩遮蔽（半张角 51°，不在灯罩后上方漏光）+ 近距高精度物理阴影
-    this.lampSpot = new THREE.SpotLight(0xffac4e, 11.5, 3.4, Math.PI * 0.285, 0.52, 1.35);
+    this.lampSpot = new THREE.SpotLight(0xffac4e, LAMP_SPOT_INTENSITY, 3.4, Math.PI * 0.285, 0.52, 1.35);
     this.lampSpot.position.set(-0.98, 1.19, -0.92);
     this.lampSpot.target.position.set(-0.74, 0.76, -0.86);
     this.lampSpot.castShadow = true;
@@ -147,7 +150,7 @@ export class LightingController {
   }
 
   private applyLampState(): void {
-    this.lampSpot.intensity = this.lampOn ? 11.5 : 0;
+    this.lampSpot.intensity = this.lampOn ? LAMP_SPOT_INTENSITY : 0;
     this.lampDeskBounce.intensity = this.lampOn ? 0.52 : 0;
     if (this.lampBulbMat) {
       this.lampBulbMat.emissiveIntensity = this.lampOn ? 10.0 : 0.02;

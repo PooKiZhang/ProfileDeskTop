@@ -686,7 +686,7 @@ export class CassettePlayer {
 }
 
 /**
- * 把磁带机摆到桌面上：右侧靠里那块空地——软盘和计算器后面、电话左边。
+ * 把磁带机摆到桌面上：左前角那块空地——台灯底座前面、档案袋左边、靠近桌沿。
  * 位置按 desk_top 的包围盒算，模型整体跟着桌面走。
  */
 export function addCassettePlayer(
@@ -700,11 +700,12 @@ export function addCassettePlayer(
   const player = new CassettePlayer(options);
   // 机身几何的原点在机身正中，所以要抬半个机身高度才坐得住
   player.group.position.set(
-    deskBox.min.x + 1.465,
+    deskBox.min.x + 0.16,
     deskBox.max.y + (BODY_H / 2 + FOOT_H) * 1.08,
-    deskBox.max.z - 0.47
+    deskBox.max.z - 0.11
   );
-  player.group.rotation.y = -0.18;
+  // 正面朝人站的方向：默认机位在它右前方，所以略微往右偏
+  player.group.rotation.y = 0.16;
   // 整体放大到约 12.7cm 宽，和参考项目里那台的体量对齐
   player.group.scale.setScalar(1.08);
   scene.add(player.group);

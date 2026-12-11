@@ -36,21 +36,27 @@ const WALL = 0.003;
 const FLOOR = 0.003;
 const BOX_COLOR = 0xe6e3dc;
 /** 多出来的盒子沿世界 +x 排开，盒子中心之间的间距 */
-const BOX_PITCH = 0.112;
+const BOX_PITCH = 0.096;
+/** 桌子角落放得下的一排几个盒子；再多的往后叠一行 */
+const PER_ROW = 2;
+const ROW_PITCH = BOX_D + 0.016;
 
-/** 每个盒子装几盘 / 盒内间距 / 摊开后的间距 */
+/** 每个盒子装几盘 / 盒内间距 */
 const PER_BOX = 5;
 const SLOT_GAP = 0.014;
-const SPREAD_GAP = 0.04;
-/** 摊开时升起的高度，逐盘再高一点，排成一道台阶 */
-const SPREAD_RISE = 0.034;
-const SPREAD_STEP = 0.007;
-/** 摊开时绕竖轴转过来露出标签（0 = 标签面朝盒子长边方向，像书架上的书脊） */
-const SPREAD_YAW = 0.9;
+/**
+ * 摊开：整盒磁带先整体抬出盒口，再像一摞扑克牌那样朝人摊开 ——
+ * 标签面朝盒子正前方（人站的那一侧），越靠后的盘越往里、越高。
+ * 所有磁带都留在盒子自己的占地范围内，不会飞到邻盒或盒子外面去。
+ */
+const SPREAD_LIFT = 0.046;
+const SPREAD_STEP = 0.018;
+const SPREAD_DEPTH = 0.024;
+/** 摊开时标签面再往后仰一点，正对着俯视的镜头 */
+const SPREAD_TILT = -0.3;
 /** 指到的那盘再往外探 */
-const POP_OUT = 0.022;
-const POP_RISE = 0.01;
-const POP_YAW = 0.08;
+const POP_OUT = 0.016;
+const POP_RISE = 0.004;
 
 /** 飞行时长（秒） */
 const FLY_IN = 1.15;
@@ -135,6 +141,10 @@ interface BoxRig {
 
 const yawQuat = (angle: number): THREE.Quaternion =>
   new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), angle);
+
+/** 绕磁带自己的长边往后仰（负角度 = 标签面朝上仰） */
+const tiltQuat = (angle: number): THREE.Quaternion =>
+  new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), angle);
 
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
 
@@ -380,14 +390,11 @@ export class CassetteRack {
   private lidHold = 0;
 
   private readonly idleQuat = yawQuat(-Math.PI / 2);
-  private readonly spreadQuat = yawQuat(-Math.PI / 2 + SPREAD_YAW);
-  private readonly popQuat = yawQuat(-Math.PI / 2 + SPREAD_YAW + POP_YAW);
+  /** 摊开：标签面朝盒子正前方，再往后仰一点正对镜头 */
+  private readonly spreadQuat = yawQuat(0).multiply(tiltQuat(SPREAD_TILT));
+  private readonly popQuat = yawQuat(0).multiply(tiltQuat(SPREAD_TILT));
   /** 摊开后标签面朝哪边（往外探就沿这个方向） */
-  private readonly popNormal = new THREE.Vector3(
-    Math.sin(-Math.PI / 2 + SPREAD_YAW),
-    0,
-    Math.cos(-Math.PI / 2 + SPREAD_YAW)
-  );
+  private readonly popNormal = new THREE.Vector3(0, 0, 1);
 
   private readonly tmpPos = new THREE.Vector3();
   private readonly tmpNormal = new THREE.Vector3();
@@ -449,7 +456,7 @@ export class CassetteRack {
     for (let b = 0; b < boxCount; b++) {
       const boxGroup = new THREE.Group();
       boxGroup.name = `cassette_box_${b}`;
-      boxGroup.position.set(b * BOX_PITCH, 0, 0);
+      boxGroup.position.set((b % PER_ROW) * BOX_PITCH, 0, -Math.floor(b / PER_ROW) * ROW_PITCH);
 
       const walls = new THREE.Mesh(wallsGeo, boxMat);
       walls.castShadow = shadows;
@@ -505,10 +512,9 @@ export class CassetteRack {
   }
 
   private spreadPos(slot: number): THREE.Vector3 {
-    return new THREE.Vector3(
-      (slot - (PER_BOX - 1) / 2) * SPREAD_GAP,
-      FLOOR + TAPE_H / 2 + SPREAD_RISE + slot * SPREAD_STEP
-    );
+    // 0 号盘在最前、最低，往后一盘就往里错一点、再抬高一点
+    const k = slot - (PER_BOX - 1) / 2;
+    return new THREE.Vector3(0, FLOOR + TAPE_H / 2 + SPREAD_LIFT + slot * SPREAD_STEP, -k * SPREAD_DEPTH);
   }
 
   /**
@@ -557,6 +563,42 @@ export class CassetteRack {
       }
     }
     return { over: false, index: null, box: null };
+  }
+
+  /**
+   * 算「整组入镜」机位用的参考点（世界坐标）：盒子四壁 + 每盘磁带摊开后的四个角。
+   * 摊开后的磁带比收拢时高出一大截，按收拢状态取景会把它切掉。
+   */
+  public getFramingPoints(out: THREE.Vector3[]): void {
+    this.group.updateWorldMatrix(true, true);
+    const corner = new THREE.Vector3();
+    const matrix = new THREE.Matrix4();
+    const scale = new THREE.Vector3(1, 1, 1);
+    for (const box of this.boxes) {
+      for (const x of [-BOX_W / 2, BOX_W / 2]) {
+        for (const y of [0, BOX_H]) {
+          for (const z of [-BOX_D / 2, BOX_D / 2]) {
+            out.push(corner.set(x, y, z).applyMatrix4(box.group.matrixWorld).clone());
+          }
+        }
+      }
+    }
+    for (const c of this.cassettes) {
+      const box = this.boxes[c.box];
+      const spread = c.state === 'slot';
+      const pos = spread ? this.spreadPos(c.slot) : this.idlePos(c.slot);
+      if (spread) pos.addScaledVector(this.popNormal, POP_OUT);
+      matrix
+        .compose(pos, spread ? this.spreadQuat : this.idleQuat, scale)
+        .premultiply(box.group.matrixWorld);
+      for (const x of [-TAPE_W / 2, TAPE_W / 2]) {
+        for (const y of [-TAPE_H / 2, TAPE_H / 2]) {
+          for (const z of [-TAPE_D / 2, TAPE_D / 2]) {
+            out.push(corner.set(x, y, z).applyMatrix4(matrix).clone());
+          }
+        }
+      }
+    }
   }
 
   public setHover(box: number | null, index: number | null): void {
@@ -707,12 +749,20 @@ export class CassetteRack {
         c.pop += ((this.hoverIndex === c.index ? 1 : 0) - c.pop) * k(14);
         spreadSum[c.box] += c.spread;
 
-        this.tmpPos.copy(this.idlePos(c.slot)).lerp(this.spreadPos(c.slot), c.spread);
-        this.tmpQuat.copy(this.idleQuat).slerp(this.spreadQuat, c.spread);
+        // 先整盘抬出盒口，再转过来摊开：抬的时候不转，转的时候人已经在盒子上方，
+        // 这样过渡途中不会蹭到盒壁，也不会从邻盒上穿过去
+        const lift = easeInOut(Math.min(1, c.spread / 0.55));
+        const turn = easeInOut(Math.max(0, Math.min(1, (c.spread - 0.3) / 0.7)));
+        this.tmpPos.copy(this.idlePos(c.slot));
+        this.tmpPos.x = THREE.MathUtils.lerp(this.tmpPos.x, this.spreadPos(c.slot).x, turn);
+        this.tmpPos.z = THREE.MathUtils.lerp(this.tmpPos.z, this.spreadPos(c.slot).z, turn);
+        this.tmpPos.y = THREE.MathUtils.lerp(this.tmpPos.y, this.spreadPos(c.slot).y, lift);
+        this.tmpQuat.copy(this.idleQuat).slerp(this.spreadQuat, turn);
         if (c.pop > 0.001) {
-          this.tmpPos.addScaledVector(this.popNormal, POP_OUT * c.pop);
-          this.tmpPos.y += POP_RISE * c.pop;
-          this.tmpQuat.slerp(this.popQuat, c.pop);
+          // 探出去的动作等摊开到位了再做，否则还在盒里就往前拱，会顶到盒壁
+          this.tmpPos.addScaledVector(this.popNormal, POP_OUT * c.pop * turn);
+          this.tmpPos.y += POP_RISE * c.pop * turn;
+          this.tmpQuat.slerp(this.popQuat, c.pop * turn);
         }
         c.group.position.lerp(this.tmpPos, k(18));
         c.group.quaternion.slerp(this.tmpQuat, k(18));
@@ -733,7 +783,8 @@ export class CassetteRack {
     // 摊开时命中范围跟着一起放宽，免得鼠标在两盘之间晃一下就收拢
     this.boxes.forEach((box, i) => {
       box.spreadAvg = spreadSum[i] / Math.max(1, this.countInBox(i));
-      box.hitBox.scale.set(1 + 1.6 * box.spreadAvg, 1 + 0.9 * box.spreadAvg, 1);
+      box.hitBox.scale.set(1 + 0.5 * box.spreadAvg, 1 + 1.5 * box.spreadAvg, 1 + 0.3 * box.spreadAvg);
+      box.hitBox.position.y = 0.04 + 0.055 * box.spreadAvg;
     });
 
     this.loadedAmount += ((loaded ? 1 : 0) - this.loadedAmount) * k(9);
@@ -758,8 +809,8 @@ export class CassetteRack {
 }
 
 /**
- * 把磁带盒摆到磁带机正后方偏左（软盘后面那块空地），位置跟着磁带机走。
- * 往右让开一点，免得从默认机位看过去被笔筒挡住。多出来的盒子沿世界 +x 排成一排。
+ * 把磁带盒摆到磁带机正后方（台灯底座前面），位置跟着磁带机走。
+ * 一排两个、整排以磁带机为中；再多的盒子往后叠一行。
  */
 export function addCassetteRack(
   scene: THREE.Scene,
@@ -772,11 +823,11 @@ export function addCassetteRack(
   const deskBox = new THREE.Box3().setFromObject(desk);
   const rack = new CassetteRack(deck, options);
   rack.group.position.set(
-    deck.group.position.x - 0.04,
+    deck.group.position.x - ((PER_ROW - 1) * BOX_PITCH) / 2,
     deskBox.max.y,
-    deck.group.position.z - 0.18
+    deck.group.position.z - 0.155
   );
-  rack.setYaw(0.35);
+  rack.setYaw(0.12);
   scene.add(rack.group);
   rack.syncSlot();
   return rack;

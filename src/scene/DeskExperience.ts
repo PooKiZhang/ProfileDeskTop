@@ -35,6 +35,10 @@ const BLOOM_STRENGTH = 0.22;
 const BLOOM_RESOLUTION_SCALE = 0.6;
 /** 空闲（没有交互、没走带、镜头静止）时降到 30 帧，省一半 GPU */
 const IDLE_FRAME_INTERVAL = 1000 / 30;
+
+/** 桌面全景的曝光 / 磁带机特写时收暗一档 */
+const BASE_EXPOSURE = 1.02;
+const DECK_EXPOSURE = 0.85;
 /** 鼠标/键盘静止多久算「空闲」 */
 const IDLE_AFTER_MS = 1500;
 /** 右下角「开启音乐」时，机器里没磁带就装磁带盒里的这一盘（从 0 数第 3 盘 = LO-FI） */
@@ -140,7 +144,7 @@ export class DeskExperience {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, quality.pixelRatioCap));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.02;
+    this.renderer.toneMappingExposure = BASE_EXPOSURE;
     this.renderer.shadowMap.enabled = quality.shadows;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     // 阴影不每帧重算：场景是静止的，只有交互物件（软盘、磁带、按键）才需要新阴影。
@@ -679,18 +683,22 @@ export class DeskExperience {
     return this.deckFocused;
   }
 
-  /** 点桌上的磁带机：镜头推近到磁带机，背景开景深虚化 */
+  /**
+   * 点桌上的磁带机：镜头推近到「磁带机 + 磁带盒」这一组。
+   *
+   * 机位不是写死的：把磁带机和磁带盒的包围盒并起来，从磁带机正前上方俯看，
+   * 按当前画面比例反算相机离多远才能把这一整组框进去（竖屏自动退远）。
+   * 这样特写里既看得清机身和仓门，也能直接点磁带盒换带，不用退回桌面再点。
+   */
   public focusDeck(): void {
     if (!this.cassettePlayer || this.deckFocused) return;
     if (this.calcFocused) this.exitCalculator();
-    const pose = this.cassettePlayer.getFocusPose();
+    const pose = this.computeDeckGroupPose() ?? {
+      ...this.cassettePlayer.getFocusPose(),
+      halfWidth: this.cassettePlayer.getFocusHalfWidth(),
+    };
     this.deckFocused = true;
-    this.cameraRig.goToDeck(
-      pose.position,
-      pose.target,
-      this.cassettePlayer.getFocusHalfWidth(),
-      0.85
-    );
+    this.cameraRig.goToDeck(pose.position, pose.target, pose.halfWidth, 0.85);
 
     if (this.deckFillLight) {
       this.deckFillLight.position.copy(pose.position).add(new THREE.Vector3(-0.06, 0.1, 0.04));
@@ -699,10 +707,116 @@ export class DeskExperience {
     }
     if (this.bokehPass) {
       this.bokehPass.enabled = true;
+      // 对焦在磁带机上；光圈收小一点，后面的磁带盒也要看得清
       this.bokehPass.materialBokeh.uniforms['focus'].value = pose.distance;
-      this.bokehPass.materialBokeh.uniforms['aperture'].value = 0.006;
+      this.bokehPass.materialBokeh.uniforms['aperture'].value = 0.0035;
     }
     this.clearHover(window.innerWidth / 2, window.innerHeight / 2);
+  }
+
+  /**
+   * 磁带机 + 磁带盒一起入镜的机位。
+   *
+   * 视角固定（竖直 34°），相机沿「磁带机正前上方」这条线往后退，
+   * 退到整组刚好落在画面安全区里为止；顶栏状态条和底部返回按钮各占一条边。
+   */
+  private computeDeckGroupPose(): {
+    position: THREE.Vector3;
+    target: THREE.Vector3;
+    distance: number;
+    halfWidth: number;
+  } | null {
+    const player = this.cassettePlayer;
+    if (!player) return null;
+    player.group.updateWorldMatrix(true, true);
+    const box = new THREE.Box3().setFromObject(player.group);
+    if (box.isEmpty()) return null;
+
+    const camera = this.cameraRig.camera;
+    const aspect = Math.max(camera.aspect, 0.3);
+    const FOV = 34;
+    // 画面安全区（NDC）：左右留边，上面让开状态条，下面让开返回按钮
+    const LIMIT = { left: -0.86, right: 0.86, top: 0.6, bottom: -0.8 };
+
+    // 相机相对目标的方位：磁带机正前方偏左一点、俯角 38°（够陡，才不会被机身挡住后面的盒子）
+    const front = new THREE.Vector3(0, 0, 1).transformDirection(player.group.matrixWorld);
+    front.y = 0;
+    front.normalize();
+    const side = new THREE.Vector3(-front.z, 0, front.x); // 画面里的左手边
+    const elev = THREE.MathUtils.degToRad(38);
+    const dir = front
+      .clone()
+      .multiplyScalar(Math.cos(elev))
+      .addScaledVector(side, Math.cos(elev) * 0.12)
+      .add(new THREE.Vector3(0, Math.sin(elev), 0))
+      .normalize();
+
+    const probe = new THREE.PerspectiveCamera(FOV, aspect, 0.01, 10);
+    // 取景用参考点：机身八个角 + 磁带盒和磁带「摊开后」的位置，
+    // 这样磁带升起来摊开时也不会被切到画面外
+    const corners: THREE.Vector3[] = [];
+    for (const x of [box.min.x, box.max.x])
+      for (const y of [box.min.y, box.max.y])
+        for (const z of [box.min.z, box.max.z]) corners.push(new THREE.Vector3(x, y, z));
+    if (this.cassetteRack) this.cassetteRack.getFramingPoints(corners);
+    const group = new THREE.Box3().setFromPoints(corners);
+
+    const target = group.getCenter(new THREE.Vector3());
+    const right = new THREE.Vector3();
+    const up = new THREE.Vector3();
+    const v = new THREE.Vector3();
+
+    /** 当前目标点下，把整组投影到画面上，返回投影范围和是否越界 */
+    const project = (distance: number) => {
+      probe.position.copy(target).addScaledVector(dir, distance);
+      probe.lookAt(target);
+      probe.updateMatrixWorld(true);
+      probe.updateProjectionMatrix();
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (const c of corners) {
+        v.copy(c).project(probe);
+        minX = Math.min(minX, v.x);
+        maxX = Math.max(maxX, v.x);
+        minY = Math.min(minY, v.y);
+        maxY = Math.max(maxY, v.y);
+      }
+      const fits = minX >= LIMIT.left && maxX <= LIMIT.right && minY >= LIMIT.bottom && maxY <= LIMIT.top;
+      return { minX, maxX, minY, maxY, fits };
+    };
+
+    // 先把整组挪到安全区正中，再退到刚好装得下：来回两轮就够了
+    let distance = 0.5;
+    for (let round = 0; round < 3; round += 1) {
+      let lo = 0.15;
+      let hi = 2.4;
+      for (let i = 0; i < 24; i += 1) {
+        const mid = (lo + hi) / 2;
+        if (project(mid).fits) hi = mid;
+        else lo = mid;
+      }
+      distance = hi;
+      const p = project(distance);
+      // 画面里偏了多少，就沿相机的右 / 上方向把目标点往反方向挪多少
+      // （目标点往右挪，画面里的东西就往左走）
+      const shiftX = (p.minX + p.maxX) / 2 - (LIMIT.left + LIMIT.right) / 2;
+      const shiftY = (p.minY + p.maxY) / 2 - (LIMIT.top + LIMIT.bottom) / 2;
+      if (Math.abs(shiftX) < 0.004 && Math.abs(shiftY) < 0.004) break;
+      const halfH = Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * distance;
+      probe.position.copy(target).addScaledVector(dir, distance);
+      probe.lookAt(target);
+      probe.updateMatrixWorld(true);
+      right.setFromMatrixColumn(probe.matrixWorld, 0);
+      up.setFromMatrixColumn(probe.matrixWorld, 1);
+      target.addScaledVector(right, shiftX * halfH * aspect).addScaledVector(up, shiftY * halfH);
+    }
+
+    const position = target.clone().addScaledVector(dir, distance);
+    // CameraRig 用「机器占多宽」反算视角：这里直接给成固定 34° 对应的宽度
+    const halfWidth = Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * distance * aspect;
+    return { position, target, distance, halfWidth };
   }
 
   /** 点空白处 / Esc：镜头退回书桌，景深关掉（磁带机照常在放） */
@@ -1014,7 +1128,10 @@ export class DeskExperience {
     this.updatePointer(e);
 
     const mode = this.cameraRig.getMode();
-    if (this.calcFocused || mode !== 'desk') this.cassetteRack?.setHover(null, null);
+    // 磁带机特写里磁带盒也要能指、要点，所以只在别的特写里才收掉它的悬停
+    if (this.calcFocused || (mode !== 'desk' && !this.deckFocused)) {
+      this.cassetteRack?.setHover(null, null);
+    }
 
     if (this.deckFocused) {
       if (this.knobDrag) {
@@ -1028,8 +1145,27 @@ export class DeskExperience {
         return;
       }
       const pick = this.pickDeck();
-      this.canvas.style.cursor = pick?.control ? 'pointer' : 'default';
-      this.setDeckHover(pick?.control ?? null, e.clientX, e.clientY);
+      if (pick?.control || pick?.onBody) {
+        // 机身和按键优先：磁带盒在机身后面，被挡住的部分不该被点穿
+        this.cassetteRack?.setHover(null, null);
+        this.canvas.style.cursor = pick.control ? 'pointer' : 'default';
+        this.setDeckHover(pick.control ?? null, e.clientX, e.clientY);
+        return;
+      }
+      // 磁带盒：特写里也能直接指到某盘磁带、点一下就换带
+      this.raycaster.setFromCamera(this.pointer, this.cameraRig.camera);
+      const rackPick = this.cassetteRack?.pick(this.raycaster) ?? null;
+      this.cassetteRack?.setHover(rackPick?.box ?? null, rackPick?.index ?? null);
+      this.setDeckHover(null, e.clientX, e.clientY);
+      if (rackPick?.over) {
+        const index = rackPick.index;
+        this.canvas.style.cursor = index !== null ? 'pointer' : 'default';
+        if (index !== null && this.cassetteRack) {
+          this.callbacks.onHoverChange?.(this.cassetteRack.metaOf(index), e.clientX, e.clientY);
+        }
+        return;
+      }
+      this.canvas.style.cursor = 'default';
       return;
     }
 
@@ -1222,6 +1358,17 @@ export class DeskExperience {
       }
       // 点在机身上不退出，只有点背景才退回书桌
       if (pick?.onBody) return;
+      // 特写里直接点磁带盒里的磁带：当场换带，不用先退回桌面
+      this.raycaster.setFromCamera(this.pointer, this.cameraRig.camera);
+      const rackPick = this.cassetteRack?.pick(this.raycaster);
+      if (rackPick?.over) {
+        if (rackPick.index !== null) {
+          this.tapeAudio.unlock();
+          this.cassetteRack?.play(rackPick.index);
+          this.markActive();
+        }
+        return;
+      }
       this.exitDeck();
       return;
     }
@@ -1374,6 +1521,14 @@ export class DeskExperience {
       this.bloomPass.strength = next;
       this.bloomPass.enabled = next > 0.004;
     }
+
+    // 磁带机特写：这一组就在台灯正下方，按桌面全景的曝光会白成一片，收一点才看得清标签和按键
+    const exposureTarget = this.deckFocused ? DECK_EXPOSURE : BASE_EXPOSURE;
+    this.renderer.toneMappingExposure = THREE.MathUtils.lerp(
+      this.renderer.toneMappingExposure,
+      exposureTarget,
+      Math.min(1, dt * 5)
+    );
 
     // 阴影只在有东西动、或切换机位后的几帧里重算
     if (busy || this.shadowFramesLeft > 0) {
