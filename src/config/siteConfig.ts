@@ -163,7 +163,7 @@ export const SITE_CONFIG = {
   defaultLampOn: true,
   camera: {
     // 以垫高在卧式主机上方的复古 CRT 显示器为镜头运动中心（高度 y ≈ 1.13m），拉近至舒适桌前主视角
-    deskPosition: [-0.85, 1.26, 0.39] as [number, number, number],
+    deskPosition: [-0.787, 1.240, 0.188] as [number, number, number],
     deskTarget: [-0.45, 1.13, -0.90] as [number, number, number],
     deskFov: 45,
     // 推近复古电脑大显示器正前方：显示器位于 (-0.45, 1.13, -0.90)

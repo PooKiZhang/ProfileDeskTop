@@ -144,9 +144,9 @@ export class CameraRig {
    */
   private getAdaptiveLimits(dist: number): OrbitLimits {
     const minDist = 0.55;
-    // 后退上限：3.30 → 2.20 → 1.70。1.70 大约刚好框住「桌面 + 窗景墙」，
-    // 再往外拉就会露出大片地板、转椅和右侧门框，像退到房间中间，显得空
-    const maxDist = 1.70;
+    // 后退上限：3.30 → 2.20 → 1.70 → 1.20。1.20 大约卡在「桌子占满画面、还能看见窗景」的位置，
+    // 再往外拉就会露出地板、转椅，像退到房间中间，桌面反而变小
+    const maxDist = 1.20;
     const clampedDist = THREE.MathUtils.clamp(dist, minDist, maxDist);
     const t = (clampedDist - minDist) / (maxDist - minDist); // 0 = 最近，1 = 最远
 
