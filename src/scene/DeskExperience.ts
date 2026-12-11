@@ -16,7 +16,7 @@ import { WindowView } from './WindowView';
 import { LightingController } from './LightingController';
 import { FloppyDeckController, type FloppyPhase } from './FloppyDeckController';
 import { CrtDisplayRenderer } from './CrtDisplayRenderer';
-import { addDeskBooks, addPenHolder, type PenHolder } from './DeskDecor';
+import { addDeskBooks, addPenHolder, narrowDeskRight, type PenHolder } from './DeskDecor';
 import { buildMacClassic, type MacClassicParts } from './MacClassicModel';
 import { KeycapRig } from './KeycapRig';
 import { addRetroMouse, type RetroMouse } from './RetroMouse';
@@ -430,6 +430,15 @@ export class DeskExperience {
           });
           this.interactiveObjects.push(this.calculator.hit);
         }
+
+        // 桌面右侧收窄：桌沿往左收，右侧那一组（电话、马克杯、计算器、书堆、抽屉柜）跟着往左挪
+        narrowDeskRight(root, {
+          decor_books: this.booksDecor,
+          calculator: this.calculator?.group ?? null,
+          penHolder: this.penHolder?.group ?? null,
+          mouse: this.retroMouse?.group ?? null,
+        });
+
         this.setupRetroScreens(root);
 
         this.crtPowerBtnMesh = root.getObjectByName('crt_power_btn') ?? null;

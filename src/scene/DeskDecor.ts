@@ -227,3 +227,67 @@ export function addPenHolder(
   scene.add(holder.group);
   return holder;
 }
+
+/** 桌面右侧收窄量：桌沿往左收这么多（米） */
+export const DESK_RIGHT_TRIM = 0.16;
+
+/** 跟着桌沿一起往左挪的右侧物件：模型里的节点名 → 左移量（米） */
+const RIGHT_SIDE_SHIFTS: Record<string, number> = {
+  desk_phone: 0.1,
+  desk_coaster: 0.08,
+  desk_coffee_mug: 0.08,
+  desk_coffee_mug_handle: 0.08,
+  Cylinder010: 0.08, // 马克杯里的咖啡面
+  // 桌子右边没有腿板，全靠这只抽屉柜撑着，桌沿收窄时它必须跟着挪，否则会露在桌面外
+  desk_drawer_pedestal: 0.1,
+  drawer_face_048: 0.1,
+  drawer_pull_048: 0.1,
+  drawer_face_019: 0.1,
+  drawer_pull_019: 0.1,
+};
+
+/** 代码生成的摆件：键名 → 左移量（米）。鼠标和笔筒挪得少，只是给计算器让出位置 */
+const RIGHT_SIDE_BUILT_SHIFTS: Record<string, number> = {
+  decor_books: 0.1,
+  calculator: 0.08,
+  penHolder: 0.03,
+  mouse: 0.03,
+};
+
+/**
+ * 桌面右侧收窄：桌沿往左收 DESK_RIGHT_TRIM，右侧那一组（电话、马克杯、计算器、书堆、抽屉柜）
+ * 跟着往左挪，免得桌沿收窄后它们悬在外面。
+ *
+ * 必须在所有摆件都摆好之后再调用：书堆、计算器、笔筒是按桌面包围盒的右边缘定位的，
+ * 先收窄桌面它们会按收窄后的桌沿重算，就不是"跟着挪"了。
+ */
+export function narrowDeskRight(
+  root: THREE.Object3D,
+  built: Partial<Record<keyof typeof RIGHT_SIDE_BUILT_SHIFTS, THREE.Object3D | null>> = {}
+): void {
+  root.updateMatrixWorld(true);
+
+  // 桌面网格没有旋转，父链也没有缩放：以左沿为轴把 x 方向压短，左沿不动、右沿往左收
+  const desk = root.getObjectByName('desk_top');
+  if (desk) {
+    const box = new THREE.Box3().setFromObject(desk);
+    const width = box.max.x - box.min.x;
+    if (width > DESK_RIGHT_TRIM + 0.2) {
+      const k = (width - DESK_RIGHT_TRIM) / width;
+      desk.scale.x *= k;
+      desk.position.x += (1 - k) * (box.min.x - desk.position.x);
+    }
+  }
+
+  for (const [name, shift] of Object.entries(RIGHT_SIDE_SHIFTS)) {
+    const node = root.getObjectByName(name);
+    if (node) node.position.x -= shift;
+  }
+
+  for (const [key, shift] of Object.entries(RIGHT_SIDE_BUILT_SHIFTS)) {
+    const node = built[key as keyof typeof RIGHT_SIDE_BUILT_SHIFTS];
+    if (node) node.position.x -= shift;
+  }
+
+  root.updateMatrixWorld(true);
+}
