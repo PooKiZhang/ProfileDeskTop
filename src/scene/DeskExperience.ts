@@ -27,6 +27,15 @@ import { Calculator } from './Calculator';
 
 /** 泛光强度（远离屏幕时）：只给灯泡、烛火、LED 这些高光点加一点光晕 */
 const BLOOM_STRENGTH = 0.22;
+/**
+ * 泛光用画面 0.6 倍的分辨率算：它本来就是全屏模糊，降分辨率后肉眼几乎看不出，
+ * 但采样量少 64%，这是整页最贵的一笔开销。
+ */
+const BLOOM_RESOLUTION_SCALE = 0.6;
+/** 空闲（没有交互、没走带、镜头静止）时降到 30 帧，省一半 GPU */
+const IDLE_FRAME_INTERVAL = 1000 / 30;
+/** 鼠标/键盘静止多久算「空闲」 */
+const IDLE_AFTER_MS = 1500;
 /** 右下角「开启音乐」时，机器里没磁带就装磁带盒里的这一盘（从 0 数第 3 盘 = LO-FI） */
 const SOUND_ON_TAPE = 2;
 
@@ -94,6 +103,11 @@ export class DeskExperience {
   private isDraggingCrtScroll = false;
   private lastTouchY = 0;
   private animId = 0;
+  /** 最近一次真实输入（鼠标 / 键盘 / 滚轮）的时间，用来判断场景是不是「静止」了 */
+  private lastActiveAt = 0;
+  private lastFrameAt = 0;
+  /** 还有几帧需要重算阴影（刚加载完、刚切换到某机位时补几帧） */
+  private shadowFramesLeft = 0;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -115,6 +129,11 @@ export class DeskExperience {
     this.renderer.toneMappingExposure = 1.02;
     this.renderer.shadowMap.enabled = quality.shadows;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // 阴影不每帧重算：场景是静止的，只有交互物件（软盘、磁带、按键）才需要新阴影。
+    // 有东西在动时由渲染循环把 needsUpdate 打开，静止时直接复用上一帧的阴影贴图。
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
+    this.shadowFramesLeft = 3;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x0b1220);
@@ -147,7 +166,10 @@ export class DeskExperience {
     // 泛光只在完整画质档开启：它是全屏模糊，移动端最贵的一笔开销
     if (quality.bloom) {
       this.bloomPass = new UnrealBloomPass(
-        new THREE.Vector2(window.innerWidth, window.innerHeight),
+        new THREE.Vector2(
+          window.innerWidth * BLOOM_RESOLUTION_SCALE,
+          window.innerHeight * BLOOM_RESOLUTION_SCALE
+        ),
         BLOOM_STRENGTH,
         0.42,
         0.88
@@ -372,6 +394,8 @@ export class DeskExperience {
         this.applyPowerVisuals();
 
         this.callbacks.onLoadProgress?.(1, '场景已就绪');
+        // 模型是异步挂上来的：贴图和几何刚换过，强制补几帧阴影，否则静止时阴影会缺
+        this.shadowFramesLeft = 6;
         this.callbacks.onReady?.();
       },
       (xhr) => {
@@ -778,6 +802,10 @@ export class DeskExperience {
 
   private bindEvents(): void {
     window.addEventListener('resize', this.handleResize);
+    window.addEventListener('pointermove', this.markActive, { passive: true });
+    window.addEventListener('keydown', this.markActive);
+    window.addEventListener('wheel', this.markActive, { passive: true });
+    document.addEventListener('visibilitychange', this.handleVisibility);
     this.canvas.addEventListener('pointermove', this.handlePointerMove);
     this.canvas.addEventListener('pointerdown', this.handlePointerDown);
     this.canvas.addEventListener('pointerleave', this.handlePointerLeave);
@@ -790,7 +818,11 @@ export class DeskExperience {
     const h = window.innerHeight;
     this.renderer.setSize(w, h);
     this.composer.setSize(w, h);
-    this.bloomPass?.setSize(w, h);
+    if (this.bloomPass) {
+      const pr = Math.min(window.devicePixelRatio, this.quality.pixelRatioCap);
+      this.bloomPass.setSize(w * pr * BLOOM_RESOLUTION_SCALE, h * pr * BLOOM_RESOLUTION_SCALE);
+    }
+    this.shadowFramesLeft = 2;
     this.cameraRig.setAspect(w / h);
   };
 
@@ -1148,6 +1180,12 @@ export class DeskExperience {
 
   private animate = (): void => {
     this.animId = requestAnimationFrame(this.animate);
+    const now = performance.now();
+    const busy = this.isBusy(now);
+    // 空闲时降到 30 帧：画面基本静止，帧率减半，GPU 占用和发热也跟着降
+    if (!busy && now - this.lastFrameAt < IDLE_FRAME_INTERVAL) return;
+    this.lastFrameAt = now;
+
     const dt = Math.min(0.05, this.clock.getDelta());
     const elapsed = this.clock.elapsedTime;
 
@@ -1171,13 +1209,60 @@ export class DeskExperience {
       this.bloomPass.enabled = next > 0.004;
     }
 
+    // 阴影只在有东西动、或切换机位后的几帧里重算
+    if (busy || this.shadowFramesLeft > 0) {
+      this.renderer.shadowMap.needsUpdate = true;
+      if (this.shadowFramesLeft > 0) this.shadowFramesLeft -= 1;
+    }
+
     this.composer.render();
+  };
+
+  /**
+   * 场景现在是否「有东西在动」：
+   * 镜头过渡中、磁带在走、磁带机/计算器特写、或最近 0.9 秒内有输入，都算忙。
+   */
+  private isBusy(now: number): boolean {
+    if (document.hidden) return false;
+    if (this.cameraRig.getMode() !== 'desk') return true;
+    if (!this.cameraRig.isSettled()) return true;
+    if (this.tapeAudio.state.transport !== 'stop') return true;
+    if (this.deckFocused || this.calcFocused) return true;
+    if (this.isDraggingCrtScroll || this.knobDrag) return true;
+    if (this.isDeskDragging()) return true;
+    return now - this.lastActiveAt < IDLE_AFTER_MS;
+  }
+
+  private isDeskDragging(): boolean {
+    return this.cameraRig.isDeskDragging();
+  }
+
+  /** 任何真实输入都标记一下，让渲染循环知道「该回 60 帧了」 */
+  private markActive = (): void => {
+    this.lastActiveAt = performance.now();
+  };
+
+  /** 切到后台就停帧，回来再续上：后台页面不该继续烧 GPU */
+  private handleVisibility = (): void => {
+    if (document.hidden) {
+      cancelAnimationFrame(this.animId);
+      this.animId = 0;
+    } else if (!this.animId) {
+      this.clock.getDelta(); // 丢掉暂停期间累积的时间，避免回来时动画瞬移
+      this.lastFrameAt = 0;
+      this.shadowFramesLeft = 2;
+      this.animate();
+    }
   };
 
   public dispose(): void {
     cancelAnimationFrame(this.animId);
     this.bloomPass?.dispose();
     window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('pointermove', this.markActive);
+    window.removeEventListener('keydown', this.markActive);
+    window.removeEventListener('wheel', this.markActive);
+    document.removeEventListener('visibilitychange', this.handleVisibility);
     this.canvas.removeEventListener('pointermove', this.handlePointerMove);
     this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
     this.canvas.removeEventListener('pointerleave', this.handlePointerLeave);

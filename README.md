@@ -32,6 +32,17 @@ npm run dev:all        # 同时起后台服务（4317）和 Vite 前端（5173�
 
 个人简历等不是软盘，是项目内置内容（`src/config/profile.ts`、`src/config/projects.ts`），不进后台。
 
+## 性能
+
+3D 场景默认就做了这几件事省电省温度：
+
+- **阴影按需重算**：`shadowMap.autoUpdate = false`，只有正在交互（悬停、走带、拖拽）时才重算；静止时复用上一帧的阴影贴图。
+- **泛光降分辨率**：`UnrealBloomPass` 用画面 0.6 倍分辨率计算（`BLOOM_RESOLUTION_SCALE`），采样量少约 64%，观感几乎不变。
+- **空闲降帧**：没有输入、没走带、镜头静止时自动降到 30 帧（`IDLE_FRAME_INTERVAL`），任何交互立刻回 60 帧。
+- **切后台停帧**：`visibilitychange` 时直接停掉渲染循环，回来再续。
+
+画质分档在 `src/config/quality.ts`，可用 `?quality=low|medium|high` 强制。高配档的 `pixelRatioCap` 保持 2 —— Retina 上降到 1.5，屏幕里的字会明显发虚，这笔不省。
+
 ## 部署
 
 ```bash

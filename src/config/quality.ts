@@ -21,6 +21,7 @@ export interface QualitySettings {
 
 const HIGH: QualitySettings = {
   tier: 'high',
+  // 保持 2：Retina 上降到 1.5 屏幕里的字会明显发虚，这笔不省
   pixelRatioCap: 2,
   antialias: true,
   shadows: true,

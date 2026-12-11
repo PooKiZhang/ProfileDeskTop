@@ -26,7 +26,7 @@ export class LightingController {
     moon.position.set(1.5, 2.5, -3.6);
     moon.target.position.set(-0.1, 0.6, 0.2);
     moon.castShadow = true;
-    moon.shadow.mapSize.set(2048, 2048);
+    moon.shadow.mapSize.set(1024, 1024);
     moon.shadow.camera.near = 0.5;
     moon.shadow.camera.far = 12.5;
     moon.shadow.camera.left = -4.2;
@@ -48,7 +48,7 @@ export class LightingController {
     this.lampSpot.position.set(-0.98, 1.19, -0.92);
     this.lampSpot.target.position.set(-0.74, 0.76, -0.86);
     this.lampSpot.castShadow = true;
-    this.lampSpot.shadow.mapSize.set(2048, 2048);
+    this.lampSpot.shadow.mapSize.set(1024, 1024);
     this.lampSpot.shadow.camera.near = 0.025; // 关键：允许距离灯泡 2.5cm 起的金属灯罩边缘、笔记本、主机和键盘投射真实阴影！
     this.lampSpot.shadow.camera.far = 3.5;
     this.lampSpot.shadow.bias = -0.00025;
@@ -65,7 +65,7 @@ export class LightingController {
     this.floorLampLight = new THREE.PointLight(0xffa94c, 6.2, 5.2, 1.35);
     this.floorLampLight.position.set(1.80, 1.44, 0.94);
     this.floorLampLight.castShadow = true;
-    this.floorLampLight.shadow.mapSize.set(1024, 1024);
+    this.floorLampLight.shadow.mapSize.set(512, 512);
     this.floorLampLight.shadow.camera.near = 0.08;
     this.floorLampLight.shadow.bias = -0.0006;
     scene.add(this.floorLampLight);
