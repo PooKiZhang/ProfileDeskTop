@@ -117,7 +117,9 @@ export class CameraRig {
       this.deskPos.copy(center).add(defaultOffset);
 
       this.monitorTarget.copy(center);
-      this.monitorPos.copy(center).addScaledVector(screenForward, 0.57);
+      // 屏幕特写距离：0.57 → 0.44。屏幕在画面里的占比从约 54% 宽提到约 73% 宽，
+      // 菜单栏、窗口标题栏和内容都更清楚，再近就会把机壳和荧幕圆角挤进画面边缘
+      this.monitorPos.copy(center).addScaledVector(screenForward, 0.44);
 
       if (this.mode === 'desk' && this.transitionProgress >= 1) {
         this.currentTarget.copy(this.deskTarget);

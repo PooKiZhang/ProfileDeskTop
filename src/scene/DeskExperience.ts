@@ -108,6 +108,9 @@ export class DeskExperience {
   private lastFrameAt = 0;
   /** 还有几帧需要重算阴影（刚加载完、刚切换到某机位时补几帧） */
   private shadowFramesLeft = 0;
+  /** 屏幕特写里「往回滚」的累计量，攒够一截就退出特写回到桌面，避免手一抖就弹出去 */
+  private monitorExitAccum = 0;
+  private monitorExitAt = 0;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -238,6 +241,7 @@ export class DeskExperience {
         this.callbacks.onProjectLoaded?.(project);
         // 装带读取完成后自动推近大显示器，直接在 3D 显示器内浏览项目
         if (this.powerOn) {
+          this.monitorExitAccum = 0;
           this.cameraRig.goToMonitor();
         }
       },
@@ -612,10 +616,12 @@ export class DeskExperience {
   }
 
   public goToMonitor(): void {
+    this.monitorExitAccum = 0;
     this.cameraRig.goToMonitor();
   }
 
   public returnToDesk(): void {
+    this.monitorExitAccum = 0;
     if (this.calcFocused) {
       this.exitCalculator();
       return;
@@ -843,6 +849,21 @@ export class DeskExperience {
     const mode = this.cameraRig.getMode();
     if (mode === 'monitor') {
       e.preventDefault();
+      // 往回滚（滚轮缩小方向）：屏幕里已经滚到顶了，就顺势退出屏幕特写、回到桌面全景。
+      // 还在往下翻内容时，滚轮继续交给屏幕里的窗口用。
+      if (e.deltaY > 0 && this.crtDisplay.isAtScrollTop()) {
+        const now = performance.now();
+        if (now - this.monitorExitAt > 500) this.monitorExitAccum = 0;
+        this.monitorExitAt = now;
+        this.monitorExitAccum += e.deltaY;
+        if (this.monitorExitAccum >= 60) {
+          this.monitorExitAccum = 0;
+          this.markActive();
+          this.returnToDesk();
+        }
+        return;
+      }
+      this.monitorExitAccum = 0;
       this.crtDisplay.scrollBy(e.deltaY * 1.15);
       return;
     }

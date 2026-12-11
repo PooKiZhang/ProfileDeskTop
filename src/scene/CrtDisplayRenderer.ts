@@ -157,6 +157,16 @@ export class CrtDisplayRenderer {
     this.dirty = true;
   }
 
+  /**
+   * 屏幕里的内容是否已经滚到顶（没有可滚窗口也算到顶）。
+   * 供「往回滚一下退出屏幕特写、回到桌面」判断：已经在顶就该把滚轮让给镜头。
+   */
+  public isAtScrollTop(): boolean {
+    const win = this.topScrollable();
+    if (!win) return true;
+    return win.targetScroll <= 0.5;
+  }
+
   /** 翻页：当前这扇浏览器窗口里的作品长图 */
   public stepPage(delta: number): void {
     if (!this.powerOn) return;
