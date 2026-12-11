@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { SITE_CONFIG } from '../config/siteConfig';
 
-export type CameraMode = 'desk' | 'window' | 'monitor' | 'calculator' | 'deck';
+export type CameraMode = 'desk' | 'window' | 'monitor' | 'calculator' | 'deck' | 'resume';
 
 interface OrbitLimits {
   minDist: number;
@@ -29,6 +29,8 @@ export class CameraRig {
   private readonly deckTarget = new THREE.Vector3();
   /** 磁带机特写：机器在画面里占多宽（半宽），换算视角用 */
   private deckHalfWidth = 0.09;
+  private readonly resumePos = new THREE.Vector3();
+  private readonly resumeTarget = new THREE.Vector3();
 
   private currentPos = new THREE.Vector3().copy(this.deskPos);
   private currentTarget = new THREE.Vector3().copy(this.deskTarget);
@@ -349,6 +351,19 @@ export class CameraRig {
     this.onModeChange?.('monitor');
   }
 
+  /** 档案袋特写：机位由调用方按纸张大小算好传进来 */
+  public goToResume(pos: THREE.Vector3, target: THREE.Vector3, fov: number, duration = 0.72): void {
+    if (this.mode === 'resume') return;
+    this.mode = 'resume';
+    this.isDraggingDesk = false;
+    this.isDraggingWindow = false;
+    this.useWindowArc = false;
+    this.resumePos.copy(pos);
+    this.resumeTarget.copy(target);
+    this.startTransition(pos, target, fov, duration);
+    this.onModeChange?.('resume');
+  }
+
   public returnToDesk(): void {
     if (this.mode === 'desk') return;
     const prev = this.mode;
@@ -439,6 +454,9 @@ export class CameraRig {
     } else if (this.mode === 'deck') {
       this.currentPos.lerp(this.deckPos, Math.min(1, dt * 7));
       this.currentTarget.lerp(this.deckTarget, Math.min(1, dt * 7));
+    } else if (this.mode === 'resume') {
+      this.currentPos.lerp(this.resumePos, Math.min(1, dt * 7));
+      this.currentTarget.lerp(this.resumeTarget, Math.min(1, dt * 7));
     } else if (this.mode === 'window') {
       this.currentPos.lerp(this.windowPos, Math.min(1, dt * 6));
       const radius = 2.4;

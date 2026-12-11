@@ -231,7 +231,7 @@ function sendFile(req, res, filePath, { immutable = false } = {}) {
 // ———————————————————— 目录存储 ————————————————————
 
 function emptyDb() {
-  return { version: 1, tapes: [], floppies: [] };
+  return { version: 1, tapes: [], floppies: [], resume: null };
 }
 
 function loadDb() {
@@ -241,6 +241,7 @@ function loadDb() {
     for (const key of ['tapes', 'floppies']) {
       if (Array.isArray(raw[key])) db[key] = raw[key].filter((item) => item && typeof item.id === 'string');
     }
+    if (raw.resume && typeof raw.resume === 'object') db.resume = raw.resume;
     return db;
   } catch {
     return emptyDb();
@@ -352,7 +353,56 @@ const publicItem = (item) => {
 const publicCatalog = () => ({
   tapes: sorted(db.tapes.filter((t) => t.published)).map(publicItem),
   floppies: sorted(db.floppies.filter((f) => f.published)).map(publicItem),
+  resume: db.resume,
 });
+
+// ———————————————————— 简历 ————————————————————
+
+const LIMITS_RESUME = { contact: 4, strengths: 8, jobs: 10, projects: 10, bullets: 8, lines: 8, skills: 8 };
+/** 纯文本：保留换行以外的空白折叠，长度封顶 */
+const para = (value, max) => (typeof value === 'string' ? value.replace(/[ \t]+/g, ' ').trim().slice(0, max) : '');
+const rows = (value, max, fn) =>
+  Array.isArray(value) ? value.slice(0, max).map(fn).filter(Boolean) : [];
+
+function normResume(input) {
+  const resume = {
+    name: para(input.name, 20),
+    title: para(input.title, 60),
+    meta: para(input.meta, 120),
+    contact: rows(input.contact, LIMITS_RESUME.contact, (v) => para(v, 60)).filter(Boolean),
+    strengths: rows(input.strengths, LIMITS_RESUME.strengths, (v) => para(v, 400)).filter(Boolean),
+    jobs: rows(input.jobs, LIMITS_RESUME.jobs, (job) => {
+      const company = para(job?.company, 40);
+      const role = para(job?.role, 60);
+      if (!company && !role) return null;
+      return {
+        company,
+        role,
+        period: para(job?.period, 24),
+        bullets: rows(job?.bullets, LIMITS_RESUME.bullets, (b) => para(b, 400)).filter(Boolean),
+      };
+    }),
+    projects: rows(input.projects, LIMITS_RESUME.projects, (p) => {
+      const name = para(p?.name, 60);
+      if (!name) return null;
+      return {
+        name,
+        role: para(p?.role, 40),
+        period: para(p?.period, 24),
+        lines: rows(p?.lines, LIMITS_RESUME.lines, (l) => para(l, 400)).filter(Boolean),
+      };
+    }),
+    education: para(input.education, 120),
+    skills: rows(input.skills, LIMITS_RESUME.skills, (s) => {
+      const label = para(s?.label, 12);
+      const text = para(s?.text, 200);
+      if (!label && !text) return null;
+      return { label: label || '技能', text };
+    }),
+  };
+  if (!resume.name) throw bad('简历姓名不能为空');
+  return resume;
+}
 
 // ———————————————————— 登录 ————————————————————
 
@@ -550,7 +600,31 @@ async function handleApi(req, res, url) {
 
   if (pathname === '/api/admin/catalog' && method === 'GET') {
     requireAdmin(req);
-    json(res, 200, { tapes: sorted(db.tapes), floppies: sorted(db.floppies) });
+    json(res, 200, { tapes: sorted(db.tapes), floppies: sorted(db.floppies), resume: db.resume });
+    return;
+  }
+
+  if (pathname === '/api/admin/resume') {
+    guardMutation(req);
+    requireAdmin(req);
+    if (method === 'GET') {
+      json(res, 200, { resume: db.resume });
+      return;
+    }
+    if (method === 'PUT') {
+      db.resume = normResume(await readJson(req));
+      await saveDb();
+      json(res, 200, { resume: db.resume });
+      return;
+    }
+  }
+
+  if (pathname === '/api/admin/resume/reset' && method === 'POST') {
+    guardMutation(req);
+    requireAdmin(req);
+    db.resume = null;
+    await saveDb();
+    json(res, 200, { resume: null });
     return;
   }
 

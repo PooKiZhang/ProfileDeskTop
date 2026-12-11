@@ -1,4 +1,4 @@
-import type { CatalogResponse, RemoteFloppy, RemoteTape, UploadKind } from '../types/catalog';
+import type { CatalogResponse, RemoteFloppy, RemoteTape, ResumeData, UploadKind } from '../types/catalog';
 
 /** 后台页面的接口客户端：所有写操作都带 X-Desk-Admin 头，服务端据此挡住跨站请求 */
 
@@ -46,6 +46,12 @@ export const api = {
       body: JSON.stringify({ current, next }),
     }),
   catalog: () => request<CatalogResponse>('/api/admin/catalog'),
+
+  /** 读后台存过的简历；没存过是 null */
+  resume: () => request<{ resume: ResumeData | null }>('/api/admin/resume'),
+  saveResume: (input: ResumeData) =>
+    request<{ resume: ResumeData }>('/api/admin/resume', { method: 'PUT', body: JSON.stringify(input) }),
+  resetResume: () => request<{ resume: null }>('/api/admin/resume/reset', { method: 'POST' }),
 
   createTape: (input: Partial<RemoteTape>) => item<RemoteTape>('/api/admin/tapes', 'POST', input),
   updateTape: (id: string, input: Partial<RemoteTape>) =>

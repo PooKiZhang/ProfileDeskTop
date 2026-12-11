@@ -24,6 +24,7 @@ import { addCassettePlayer, type CassettePlayer, type DeckPick } from './Cassett
 import { addCassetteRack, type CassetteRack } from './CassetteRack';
 import { TapeAudio, type DeckKey, type TapeState } from '../audio/TapeAudio';
 import { Calculator } from './Calculator';
+import { addResumeFolder, RESUME_SHEET, type ResumeFolder } from './ResumeFolder';
 
 /** 泛光强度（远离屏幕时）：只给灯泡、烛火、LED 这些高光点加一点光晕 */
 const BLOOM_STRENGTH = 0.22;
@@ -80,6 +81,11 @@ export class DeskExperience {
   private deckFillLight: THREE.PointLight | null = null;
   /** 正在拖动音量旋钮 */
   private knobDrag: { x: number; y: number; start: number; moved: boolean } | null = null;
+  /** 桌上那只装简历的档案袋 */
+  private resumeFolder: ResumeFolder | null = null;
+  private resumeFocused = false;
+  /** 档案袋特写时的补光：纸面要亮，字才看得清 */
+  private resumeFillLight: THREE.PointLight | null = null;
   private readonly scene: THREE.Scene;
   private readonly cameraRig: CameraRig;
   private readonly windowView: WindowView;
@@ -195,6 +201,10 @@ export class DeskExperience {
     this.deckFillLight = new THREE.PointLight(0xfff1dc, 0, 1.6, 2);
     this.deckFillLight.visible = false;
     this.scene.add(this.deckFillLight);
+
+    this.resumeFillLight = new THREE.PointLight(0xfff4e2, 0, 1.8, 2);
+    this.resumeFillLight.visible = false;
+    this.scene.add(this.resumeFillLight);
 
     // 磁带机：声音、走带位置都在这里；按键和旋钮只是它的"手"
     this.tapeAudio = new TapeAudio((state) => {
@@ -333,6 +343,28 @@ export class DeskExperience {
             frontZ: caseBox.max.z - 0.02,
             shadows: this.quality.shadows,
           });
+        }
+
+        // 桌上那本摊开的笔记本换成真正的牛皮纸档案袋：先按笔记本的位置量一下，再把旧网格藏掉
+        const notebookAnchor = root.getObjectByName('notebook_cover_base');
+        const notebookBox = notebookAnchor ? new THREE.Box3().setFromObject(notebookAnchor) : null;
+        ['notebook_cover_base', 'notebook_page_l', 'resume_folder', 'resume_label', 'desk_pencil'].forEach(
+          (name) => {
+            const node = root.getObjectByName(name);
+            if (node) node.visible = false;
+          }
+        );
+        if (notebookBox) {
+          const deskTopForFolder = root.getObjectByName('desk_top');
+          const deskTopY = deskTopForFolder ? new THREE.Box3().setFromObject(deskTopForFolder).max.y : 0.76;
+          this.resumeFolder = addResumeFolder(this.scene, {
+            x: (notebookBox.min.x + notebookBox.max.x) / 2,
+            z: (notebookBox.min.z + notebookBox.max.z) / 2,
+            deskY: deskTopY,
+            rotationY: 0.14,
+            shadows: this.quality.shadows,
+          });
+          this.interactiveObjects.push(this.resumeFolder.hit);
         }
 
         this.cameraRig.syncSceneAnchors(root);
@@ -622,6 +654,10 @@ export class DeskExperience {
 
   public returnToDesk(): void {
     this.monitorExitAccum = 0;
+    if (this.resumeFocused) {
+      this.exitResume();
+      return;
+    }
     if (this.calcFocused) {
       this.exitCalculator();
       return;
@@ -742,6 +778,76 @@ export class DeskExperience {
 
   public isCalculatorFocused(): boolean {
     return this.calcFocused;
+  }
+
+  public isResumeFocused(): boolean {
+    return this.resumeFocused;
+  }
+
+  /**
+   * 点桌上的档案袋（或顶栏「简历」）：袋子飞到镜头前、翻成正面朝人，
+   * 相机推到特写并开景深，到位后自己开盖、把 A4 简历抽出来。
+   */
+  public focusResume(): void {
+    if (!this.resumeFolder || this.resumeFocused) return;
+    if (this.calcFocused) this.exitCalculator();
+    if (this.deckFocused) this.exitDeck();
+
+    const cam = this.cameraRig.camera;
+    const forward = new THREE.Vector3();
+    cam.getWorldDirection(forward);
+
+    // 焦点取相机正前方 0.62m，稍微压到桌面高度一带，纸面正对人
+    const anchor = cam.position.clone().addScaledVector(forward, 0.62);
+    anchor.y = THREE.MathUtils.clamp(anchor.y - 0.08, 1.0, 1.26);
+    const dist = 0.57;
+    const camTarget = anchor.clone().addScaledVector(forward, -dist);
+
+    this.resumeFocused = true;
+    this.resumeFolder.focusOn(anchor, camTarget, 0.72);
+    this.cameraRig.goToResume(camTarget, anchor, this.getSheetFov(dist - 0.05), 0.72);
+
+    if (this.resumeFillLight) {
+      this.resumeFillLight.position.copy(camTarget).add(new THREE.Vector3(0.1, 0.16, 0.3));
+      this.resumeFillLight.intensity = 1.15;
+      this.resumeFillLight.visible = true;
+    }
+    if (this.bokehPass) {
+      this.bokehPass.enabled = true;
+      this.bokehPass.materialBokeh.uniforms['focus'].value = dist - 0.05;
+      this.bokehPass.materialBokeh.uniforms['aperture'].value = 0.007;
+    }
+    this.markActive();
+    this.clearHover(window.innerWidth / 2, window.innerHeight / 2);
+  }
+
+  /** 点背景 / Esc：把纸收回袋子、合盖，袋子飞回桌面，景深关掉 */
+  public exitResume(): void {
+    if (!this.resumeFocused) return;
+    this.resumeFocused = false;
+    this.resumeFolder?.flyHome(0.66);
+    if (this.bokehPass) this.bokehPass.enabled = false;
+    if (this.resumeFillLight) {
+      this.resumeFillLight.visible = false;
+      this.resumeFillLight.intensity = 0;
+    }
+    this.cameraRig.returnToDesk();
+  }
+
+  /** 特写里点纸张：翻到第二页 / 翻回来 */
+  public flipResumePage(): void {
+    this.resumeFolder?.flipPage();
+    this.markActive();
+  }
+
+  /** 按纸张在画面里占多大换算垂直视角，竖屏也不会把纸裁掉 */
+  private getSheetFov(distance: number): number {
+    const aspect = Math.max(this.cameraRig.camera.aspect, 0.35);
+    const halfH = RESUME_SHEET.height * 0.5;
+    const halfW = RESUME_SHEET.width * 0.56;
+    const fovV = THREE.MathUtils.radToDeg(2 * Math.atan((halfH * 1.06) / distance));
+    const fovH = THREE.MathUtils.radToDeg(2 * Math.atan((halfW * 1.06) / (distance * aspect)));
+    return THREE.MathUtils.clamp(Math.max(fovV, fovH), 26, 74);
   }
 
   /** 点桌上的计算器：机身飞到镜头前，相机推到特写，背景开景深虚化 */
@@ -1049,6 +1155,16 @@ export class DeskExperience {
       return;
     }
     if (this.calcFocused) return;
+
+    // 档案袋特写：鼠标在纸上显示可点（翻页）
+    if (this.resumeFocused) {
+      this.raycaster.setFromCamera(this.pointer, this.cameraRig.camera);
+      const pick = this.resumeFolder?.pick(this.raycaster) ?? null;
+      this.canvas.style.cursor = pick === 'sheet' ? 'pointer' : 'default';
+      this.clearHover(e.clientX, e.clientY);
+      return;
+    }
+
     const mode = this.cameraRig.getMode();
     if (mode === 'window') {
       this.cameraRig.beginWindowDrag(e.clientX, e.clientY);
@@ -1113,6 +1229,20 @@ export class DeskExperience {
       this.exitCalculator();
       return;
     }
+    if (this.resumeFocused) {
+      const dist = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
+      this.raycaster.setFromCamera(this.pointer, this.cameraRig.camera);
+      const pick = this.resumeFolder?.pick(this.raycaster) ?? null;
+      if (pick === 'sheet') {
+        if (dist <= 6) this.resumeFolder?.flipPage();
+        return;
+      }
+      if (pick === 'folder') return;
+      // 点背景才退回书桌
+      this.exitResume();
+      return;
+    }
+
     if (mode === 'window') {
       this.cameraRig.endWindowDrag();
       this.canvas.style.cursor = 'grab';
@@ -1188,6 +1318,9 @@ export class DeskExperience {
     } else if (meta.action === 'calculator') {
       this.clearHover(e.clientX, e.clientY);
       this.focusCalculator();
+    } else if (meta.action === 'resume') {
+      this.clearHover(e.clientX, e.clientY);
+      this.focusResume();
     } else if (meta.action === 'penholder') {
       this.penHolder?.shake();
     } else if (meta.action === 'deck') {
@@ -1221,6 +1354,7 @@ export class DeskExperience {
     this.cassetteRack?.update(dt);
     this.crtDisplay.update(dt, elapsed);
     this.calculator?.update(dt, elapsed);
+    this.resumeFolder?.update(dt, elapsed);
 
     // 贴近屏幕时把泛光收掉：整屏白色窗口会被泛光糊成一片，文字看不清
     if (this.bloomPass) {
@@ -1248,7 +1382,9 @@ export class DeskExperience {
     if (this.cameraRig.getMode() !== 'desk') return true;
     if (!this.cameraRig.isSettled()) return true;
     if (this.tapeAudio.state.transport !== 'stop') return true;
-    if (this.deckFocused || this.calcFocused) return true;
+    if (this.deckFocused || this.calcFocused || this.resumeFocused) return true;
+    // 档案袋在飞 / 在开盖 / 纸在抽出来，也要按 60 帧走
+    if (this.resumeFolder?.isBusy()) return true;
     if (this.isDraggingCrtScroll || this.knobDrag) return true;
     if (this.isDeskDragging()) return true;
     // 换带时仓门在翻、磁带在飞：这时候画面和阴影都得跟着动

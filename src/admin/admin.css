@@ -425,6 +425,81 @@ input[type='color'] {
   padding-top: 4px;
 }
 
+/* —— 简历面板 —— */
+
+.adm-resume-pages {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.adm-resume-pages figure {
+  margin: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.adm-resume-pages canvas {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: 6px;
+  background: #fdfcf8;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
+}
+
+.adm-resume-pages figcaption {
+  font-size: 11px;
+  color: var(--adm-muted);
+  text-align: center;
+}
+
+.adm-sub {
+  margin: 6px 0 -4px;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  color: var(--adm-muted);
+  text-transform: uppercase;
+}
+
+.adm-block {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--adm-line);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.adm-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.adm-block-no {
+  font-size: 12px;
+  color: var(--adm-muted);
+  font-family: var(--adm-mono);
+}
+
+.adm-skills {
+  display: grid;
+  gap: 6px;
+}
+
+.adm-skill-row {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr) 26px;
+  gap: 6px;
+  align-items: center;
+}
+
+.adm-skill-label {
+  text-align: center;
+}
+
 /* —— 按钮 —— */
 
 .adm-btn,
@@ -520,6 +595,24 @@ input[type='color'] {
 .adm-chip.on {
   color: var(--adm-accent);
   border-color: var(--adm-accent);
+}
+
+.adm-chip:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.adm-chip.danger {
+  color: var(--adm-danger);
+}
+
+.adm-chip:hover:not(:disabled) {
+  border-color: var(--adm-ink);
+  color: var(--adm-ink);
+}
+
+.adm-resume-pages canvas {
+  cursor: zoom-in;
 }
 
 /* —— 提示条 —— */

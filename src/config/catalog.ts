@@ -1,5 +1,6 @@
 import { BUILTIN_PROJECTS, type ProjectItem } from './projects';
 import { BUILTIN_TAPES, tapeFromRemote, type TapeSpec } from './tapeArt';
+import { applyResume } from './resume';
 import type { CatalogResponse, RemoteFloppy } from '../types/catalog';
 
 /**
@@ -59,6 +60,8 @@ export async function loadCatalog(): Promise<void> {
     if (!Array.isArray(data.tapes) || !Array.isArray(data.floppies)) return;
     projects = [...BUILTIN_PROJECTS, ...data.floppies.map(floppyToProject)];
     tapes = [...BUILTIN_TAPES, ...data.tapes.map(tapeFromRemote)];
+    // 后台改过简历就盖掉内置那份；没改过保持默认
+    applyResume(data.resume);
   } catch {
     // 后台没开 / 纯静态托管：只用内置内容
   }

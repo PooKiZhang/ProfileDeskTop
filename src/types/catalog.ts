@@ -37,9 +37,43 @@ export interface RemoteFloppy {
   published: boolean;
 }
 
+/** 档案袋里那份简历的内容：后台可以整份改 */
+export interface ResumeJobItem {
+  company: string;
+  role: string;
+  period: string;
+  bullets: string[];
+}
+
+export interface ResumeProjectItem {
+  name: string;
+  role: string;
+  period: string;
+  lines: string[];
+}
+
+export interface ResumeSkillItem {
+  label: string;
+  text: string;
+}
+
+export interface ResumeData {
+  name: string;
+  title: string;
+  meta: string;
+  contact: string[];
+  strengths: string[];
+  jobs: ResumeJobItem[];
+  projects: ResumeProjectItem[];
+  education: string;
+  skills: ResumeSkillItem[];
+}
+
 export interface CatalogResponse {
   tapes: RemoteTape[];
   floppies: RemoteFloppy[];
+  /** 后台改过的简历；没改过是 null，前台用内置那份 */
+  resume?: ResumeData | null;
 }
 
 export type UploadKind = 'cover' | 'page' | 'audio';

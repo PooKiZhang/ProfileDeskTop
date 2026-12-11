@@ -26,6 +26,7 @@ const onboardingHint = document.getElementById('onboarding-hint') as HTMLDivElem
 const dismissHintBtn = document.getElementById('dismiss-hint') as HTMLButtonElement;
 const returnDeskBtn = document.getElementById('return-desk-btn') as HTMLButtonElement;
 const windowHint = document.getElementById('window-hint') as HTMLDivElement;
+const resumeHint = document.getElementById('resume-hint') as HTMLDivElement;
 const deckHud = document.getElementById('deck-hud') as HTMLDivElement;
 const deckHudState = document.getElementById('deck-hud-state') as HTMLSpanElement;
 const deckHudTape = document.getElementById('deck-hud-tape') as HTMLSpanElement;
@@ -69,9 +70,10 @@ const experience = new DeskExperience(canvas, {
   },
   onModeChange(mode) {
     const isCloseView =
-      mode === 'window' || mode === 'monitor' || mode === 'calculator' || mode === 'deck';
+      mode === 'window' || mode === 'monitor' || mode === 'calculator' || mode === 'deck' || mode === 'resume';
     returnDeskBtn.hidden = !isCloseView;
     windowHint.hidden = mode !== 'window';
+    resumeHint.hidden = mode !== 'resume';
     deckHud.hidden = mode !== 'deck';
     if (mode !== 'desk') {
       onboardingHint.hidden = true;
@@ -180,8 +182,12 @@ document.querySelectorAll<HTMLButtonElement>('[data-action]').forEach((btn) => {
       reader.openProjectsList();
       return;
     }
+    // 顶栏「简历」= 桌上那只档案袋：飞起来、开盖、抽出 A4 简历
+    if (action === 'resume') {
+      experience.focusResume();
+      return;
+    }
     const labelMap: Record<string, string> = {
-      resume: '「简历」A4 档案袋与轻量阅读版将在阶段三接入',
       contact: '「联系」选邮票写信将在阶段三接入',
     };
     if (action && labelMap[action]) {

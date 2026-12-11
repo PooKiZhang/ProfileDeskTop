@@ -120,7 +120,7 @@ export const INTERACTIVE_META: Record<string, InteractiveTargetMeta> = {
   },
   resume_folder: {
     id: 'resume_folder',
-    label: '笔记本与简历（阶段三）',
+    label: '简历｜点一下抽出 A4 简历',
     action: 'resume',
   },
   shelf_cd_body: {

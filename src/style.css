@@ -354,6 +354,12 @@ body,
   pointer-events: none;
 }
 
+/* 简历特写：提示挪到下方，别压在名字和正文上 */
+#resume-hint {
+  top: auto;
+  bottom: 96px;
+}
+
 /* 磁带机特写状态条 */
 .deck-hud {
   position: fixed;
