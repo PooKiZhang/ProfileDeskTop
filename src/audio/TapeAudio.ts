@@ -241,8 +241,10 @@ const PROGRAMS: TapeProgram[] = [
   },
 ];
 
-/** 磁带机里现在有哪些磁带：标题，以及后台上传的音频（没有就是内置合成曲） */
+/** 磁带机里现在有哪些磁带：id、标题，以及后台上传的音频（没有就是内置合成曲） */
 export interface TapeSource {
+  /** 磁带 id：builtin_1…builtin_5 对应内置的那 5 首合成曲 */
+  id?: string;
   title: string;
   audioUrl?: string;
 }
@@ -455,7 +457,10 @@ export class TapeAudio {
 
   private get program(): TapeProgram | null {
     if (this.tape < 0) return null;
-    // 后台新增但没传音频的磁带：借用内置的合成曲（按序号轮流）
+    // 内置那 5 盘（id 是 builtin_1…builtin_5）：各放各的合成曲，改顺序、删掉别的都不受影响；
+    // 其它没传音频的磁带按序号轮流借一首
+    const m = /^builtin[-_](\d)$/.exec(this.sources[this.tape]?.id ?? '');
+    if (m) return PROGRAMS[Number(m[1]) - 1] ?? null;
     return PROGRAMS[this.tape % PROGRAMS.length] ?? null;
   }
 

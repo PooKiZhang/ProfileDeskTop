@@ -221,9 +221,9 @@ export class DeskExperience {
       this.cassettePlayer?.setVolume(state.volume, state.muted);
       this.callbacks.onDeckStateChange?.(state, this.tapeAudio.tapeTitle);
     });
-    // 磁带机里有哪些磁带：内置 5 盘 + 后台新增的（带 MP3 的走文件）
+    // 磁带机里有哪些磁带：就是磁带盒里那些（后台目录里的磁带；带 MP3 的走文件）
     this.tapeAudio.setTapes(
-      getTapes().map((t) => ({ title: t.title, audioUrl: t.audioUrl }))
+      getTapes().map((t) => ({ id: t.id, title: t.title, audioUrl: t.audioUrl }))
     );
 
     this.crtDisplay = new CrtDisplayRenderer({
@@ -1130,7 +1130,6 @@ export class DeskExperience {
     const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     const ny = -((e.clientY - rect.top) / rect.height) * 2 + 1;
     this.pointer.set(nx, ny);
-    this.cameraRig.setPointerNormalized(nx, ny);
   }
 
   private handlePointerMove = (e: PointerEvent): void => {

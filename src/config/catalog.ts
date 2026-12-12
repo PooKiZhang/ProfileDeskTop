@@ -8,6 +8,9 @@ import type { CatalogResponse, RemoteFloppy, RemoteResume } from '../types/catal
  * 页面启动时先 await loadCatalog()：拉 /api/catalog，把后台新增的软盘、磁带合并进来；
  * 之后场景、屏内桌面、阅读器、简版页都从这里读。拉不到（纯静态托管、后台没开）就只用内置内容，
  * 前台照常能用。
+ *
+ * 磁带是例外：只要后台连得上，磁带盒里就只放后台那份（原来那 5 盘内置磁带已经导进后台，
+ * 可以在后台改标题、换音乐、删除），内置 5 盘只在后台连不上时兜底。
  */
 
 let projects: ProjectItem[] = [...BUILTIN_PROJECTS];
@@ -61,7 +64,8 @@ export async function loadCatalog(): Promise<void> {
     const data = (await res.json()) as CatalogResponse;
     if (!Array.isArray(data.tapes) || !Array.isArray(data.floppies)) return;
     projects = [...BUILTIN_PROJECTS, ...data.floppies.map(floppyToProject)];
-    tapes = [...BUILTIN_TAPES, ...data.tapes.map(tapeFromRemote)];
+    // 磁带只认后台这份：原来那 5 盘内置磁带已经在后台目录里，可以改、可以换音乐、可以删
+    tapes = data.tapes.map(tapeFromRemote);
     // 后台传过简历 PDF 就贴 PDF，没传就保持内置那份文字排版
     resumePdf = data.resume && typeof data.resume.pdfUrl === 'string' ? data.resume : null;
   } catch {

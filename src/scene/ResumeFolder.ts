@@ -47,6 +47,22 @@ const SHEET_Z_B = 0.0014;
 const FACE_Z = 0.0036;
 const FLAP_Z = 0.0052;
 
+/**
+ * 抽纸三段：竖直拔出袋口 → 整体往前递到袋外 → 落回原高度（各段占抽纸总时长的比例）。
+ * 必须「先出袋口、再往前」：边落边往前的话，纸的下半截会从袋面和绕线扣中间穿过去。
+ */
+const SHEET_RISE_END = 0.4;
+const SHEET_FORWARD_START = 0.36;
+const SHEET_FORWARD_END = 0.58;
+const SHEET_DROP_START = 0.56;
+/** 抽纸 / 收纸总时长（秒）。收纸得比袋子飞回桌面（0.66s）快，不然纸还露在外面袋子就落到桌上了 */
+const SHEET_OUT_DURATION = 1.35;
+const SHEET_IN_DURATION = 0.55;
+/** 纸完全拔出袋口要抬多高（袋高 325mm，纸高 297mm，抬 335mm 才整张出袋口） */
+const SHEET_RISE = 0.335;
+/** 纸递到袋外后离袋面多远（要盖过袋面上的折边、标签、绕线扣） */
+const SHEET_FORWARD = 0.026;
+
 const KRAFT = 0x9d7a4b;
 const KRAFT_IN = 0x8f6f43;
 const KRAFT_DARK = 0x6b5230;
@@ -493,9 +509,9 @@ export class ResumeFolder {
 
     // 3. 纸抽出来：等盖子开到差不多才动
     if (this.focused && this.coverT > 0.9 && this.flying === 'idle') {
-      this.sheetT = Math.min(1, this.sheetT + dt / 0.55);
+      this.sheetT = Math.min(1, this.sheetT + dt / SHEET_OUT_DURATION);
     } else if (!this.focused) {
-      this.sheetT = Math.max(0, this.sheetT - dt / 0.34);
+      this.sheetT = Math.max(0, this.sheetT - dt / SHEET_IN_DURATION);
     }
 
     // 4. 翻页
@@ -527,15 +543,17 @@ export class ResumeFolder {
     this.sheetAPivot.position.z = SHEET_Z_A - 0.014 * turnEase;
     // 第二页顶到最前面
     this.sheetBPivot.position.z = SHEET_Z_B + (SHEET_Z_A + 0.0016 - SHEET_Z_B) * turnEase;
-    // 抽纸：前半段竖直往上拔出袋口（露出得越多越好），后半段整体往前递到袋外
-    const lift = Math.min(1, sheetEase / 0.55);
-    const forward = Math.max(0, (sheetEase - 0.5) / 0.5);
-    const rise = easeInOut(lift) * 0.335;
-    const drop = easeInOut(forward) * 0.335;
+    // 抽纸：先竖直往上拔出袋口（露出得越多越好），再整体往前递到袋外，最后才落回原高度
+    const rise = easeInOut(clamp01(this.sheetT / SHEET_RISE_END)) * SHEET_RISE;
+    const forward = easeInOut(
+      clamp01((this.sheetT - SHEET_FORWARD_START) / (SHEET_FORWARD_END - SHEET_FORWARD_START))
+    );
+    const drop =
+      easeInOut(clamp01((this.sheetT - SHEET_DROP_START) / (1 - SHEET_DROP_START))) * SHEET_RISE;
     this.sheets.position.set(
       0,
       rise - drop,
-      easeInOut(forward) * 0.026 + 0.004 * Math.sin(Math.PI * turnEase)
+      forward * SHEET_FORWARD + 0.004 * Math.sin(Math.PI * turnEase)
     );
   }
 
@@ -553,6 +571,10 @@ export function addResumeFolder(parent: THREE.Object3D, opts: ResumeFolderOption
 
 function easeInOut(t: number): number {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
+function clamp01(t: number): number {
+  return t < 0 ? 0 : t > 1 ? 1 : t;
 }
 
 // ———————————————————— 贴图绘制 ————————————————————

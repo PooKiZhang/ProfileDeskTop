@@ -60,10 +60,6 @@ export class CameraRig {
   private lastDragX = 0;
   private lastDragY = 0;
 
-  // 桌面微弱指针视差
-  private pointerX = 0;
-  private pointerY = 0;
-
   // 窗前小幅视角转动（始终保持在室内窗框视野内）
   private windowYaw = 0;
   private windowPitch = -0.06;
@@ -115,11 +111,9 @@ export class CameraRig {
         screenForward.set(0, 0, 1);
       }
 
-      // 默认机位整体往左下挪一点：磁带机和磁带盒放在桌面左前角，
-      // 不挪的话这一组会被画面左边缘和下边缘切掉一半
-      const framing = new THREE.Vector3(...SITE_CONFIG.camera.deskFramingOffset);
-      this.deskTarget.copy(center).add(framing);
-      this.deskPos.copy(center).add(defaultOffset).add(framing);
+      // 默认机位：镜头正对显示器中心，屏幕在画面正中
+      this.deskTarget.copy(center);
+      this.deskPos.copy(center).add(defaultOffset);
 
       this.monitorTarget.copy(center);
       // 屏幕特写距离：0.57 → 0.44。屏幕在画面里的占比从约 54% 宽提到约 73% 宽，
@@ -226,11 +220,6 @@ export class CameraRig {
     const halfWidth = this.monitorWidth * 0.59; // Leave room for the bezel and the nearer curve.
     const fitFov = THREE.MathUtils.radToDeg(2 * Math.atan(halfWidth / (distance * this.camera.aspect)));
     return Math.max(SITE_CONFIG.camera.monitorFov, fitFov);
-  }
-
-  public setPointerNormalized(nx: number, ny: number): void {
-    this.pointerX = THREE.MathUtils.clamp(nx, -1, 1);
-    this.pointerY = THREE.MathUtils.clamp(ny, -1, 1);
   }
 
   public beginDeskDrag(clientX: number, clientY: number): void {
@@ -433,9 +422,8 @@ export class CameraRig {
       const elev = THREE.MathUtils.clamp(baseElev + this.deskPitch, -0.12, 0.76);
       const yaw = baseAzim + THREE.MathUtils.clamp(this.deskYaw, limits.minYaw, limits.maxYaw);
 
-      const parallax = this.reducedMotion || this.isDraggingDesk ? 0 : 1;
-      const rawX = this.deskTarget.x + Math.sin(yaw) * Math.cos(elev) * dist + this.pointerX * 0.014 * parallax;
-      const rawY = this.deskTarget.y + Math.sin(elev) * dist - this.pointerY * 0.009 * parallax;
+      const rawX = this.deskTarget.x + Math.sin(yaw) * Math.cos(elev) * dist;
+      const rawY = this.deskTarget.y + Math.sin(elev) * dist;
       const rawZ = this.deskTarget.z + Math.cos(yaw) * Math.cos(elev) * dist;
 
       // 分区室内物理包络：仅在靠近后墙置物架/桌面正上方时避让家具，桌前开阔区放开到整间书房墙体内侧
