@@ -113,11 +113,6 @@ export class ProjectReader {
 
   public setActiveProject(project: ProjectItem | null): void {
     this.activeProject = project;
-    if (project) {
-      window.history.replaceState(null, '', `#project/${project.slug}`);
-    } else if (window.location.hash.startsWith('#project/')) {
-      window.history.replaceState(null, '', window.location.pathname);
-    }
     this.renderProjectsList();
   }
 
@@ -134,17 +129,23 @@ export class ProjectReader {
     const hash = window.location.hash;
     if (!hash.startsWith('#project/')) return;
     const slug = hash.replace('#project/', '').trim();
+    // 分享链接只在这一刻生效：读完就把地址栏还原，不然之后每次打开网站都会自动弹出这个项目
+    this.stripProjectHash();
     const project = getProjectById(slug);
     if (project) {
       this.openExpanded(project);
     }
   }
 
+  private stripProjectHash(): void {
+    if (!window.location.hash.startsWith('#project/')) return;
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+  }
+
   public openExpanded(project: ProjectItem): void {
     this.expandedProject = project;
     this.expandedTitle.textContent = project.title;
     this.expandedMeta.textContent = `${project.period} · ${project.role}`;
-    window.history.replaceState(null, '', `#project/${project.slug}`);
 
     const link = safeUrl(project.linkUrl);
     const linkHtml = link
@@ -192,6 +193,7 @@ export class ProjectReader {
   public closeExpanded(): void {
     this.expandedModal.hidden = true;
     this.expandedProject = null;
+    this.stripProjectHash();
   }
 
   public openLightbox(src: string, caption: string): void {
