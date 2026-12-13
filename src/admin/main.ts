@@ -1,21 +1,35 @@
 import './admin.css';
 import { api, ApiError } from './api';
 import { inkOn, loadImage, mix } from '../config/art';
+import { getDefaultSiteProfile } from '../config/catalog';
 import { paintFloppyFace } from '../config/floppyArt';
 import { paintTapeLabel, tapeFromRemote, type TapeSpec } from '../config/tapeArt';
 import {
   CATALOG_LIMITS,
+  type DesktopFileKind,
+  type DesktopNode,
+  type ProjectChallenge,
+  type ProjectGalleryItem,
+  type ProjectMetric,
+  type RemoteAmbientTrack,
   type RemoteFloppy,
-  type RemoteTape,
   type RemoteResume,
+  type RemoteTape,
+  type SiteProfile,
   type UploadKind,
 } from '../types/catalog';
 
 /**
- * 书桌后台：管理磁带（封面 + MP3）、软盘（封面 + 项目图片 / 链接），
- * 以及档案袋里那份简历——一份 PDF，传上来就行。
+ * 书桌后台：左侧导航 + 右侧配置工作区
+ *   - 桌面文件：管理 3D 麦金塔电脑桌面上的文件夹、图片、PDF、音乐、视频与文本
+ *   - 软盘项目：管理桌面软盘封面 + 项目图文
+ *   - 磁带音乐：管理桌面磁带封面 + MP3
+ *   - 背景音乐：多轨环境音上传、独立调音量与实时混音试听
+ *   - 个人简历：上传档案袋 A4 PDF
+ *   - 账号安全：修改管理员密码
  */
 
+type Tab = 'desktop' | 'floppies' | 'tapes' | 'ambient' | 'profile' | 'resume' | 'password';
 type Kind = 'tape' | 'floppy';
 
 interface TapeDraft {
@@ -35,27 +49,50 @@ interface FloppyDraft {
   accentColor: string;
   coverUrl: string | null;
   coverFit: 'cover' | 'contain';
-  pages: string[];
   linkUrl: string;
+  linkLabel: string;
+  highlight: string;
+  tagsText: string;
+  background: string;
+  problem: string;
+  metrics: ProjectMetric[];
+  gallery: ProjectGalleryItem[];
+  challenges: ProjectChallenge[];
+  published: boolean;
+}
+
+interface DesktopDraft {
+  parentId: string | null;
+  name: string;
+  kind: DesktopFileKind;
+  fileUrl: string | null;
+  fileName: string | null;
+  fileSize: number;
+  textContent: string;
   published: boolean;
 }
 
 type Draft =
   | { kind: 'tape'; id: string | null; data: TapeDraft }
   | { kind: 'floppy'; id: string | null; data: FloppyDraft }
-  | { kind: 'password' };
+  | { kind: 'desktop'; id: string | null; data: DesktopDraft };
 
 const root = document.getElementById('admin-root') as HTMLElement;
 
 const state = {
   ready: false,
   authed: false,
+  tab: 'desktop' as Tab,
+  currentFolderId: null as string | null,
   tapes: [] as RemoteTape[],
   floppies: [] as RemoteFloppy[],
-  /** 后台上传的简历 PDF；null = 前台用内置那份文字排版 */
+  ambientTracks: [] as RemoteAmbientTrack[],
+  ambientPreviewing: false,
+  ambientDirtyIds: new Set<string>(),
   resume: null as RemoteResume | null,
+  desktopFiles: [] as DesktopNode[],
+  profile: getDefaultSiteProfile() as SiteProfile,
   draft: null as Draft | null,
-  /** 正在上传什么（显示在编辑面板顶部） */
   uploading: '',
   message: null as { text: string; tone: 'ok' | 'error' } | null,
 };
@@ -66,6 +103,31 @@ const esc = (value: string): string =>
   value.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 const errText = (err: unknown): string => (err instanceof Error ? err.message : '出了点问题');
+
+function formatBytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function desktopKindLabel(kind: DesktopFileKind): string {
+  if (kind === 'folder') return '文件夹';
+  if (kind === 'image') return '图片';
+  if (kind === 'pdf') return 'PDF';
+  if (kind === 'audio') return '音乐';
+  if (kind === 'video') return '视频';
+  return '文本';
+}
+
+function desktopBadgeCode(kind: DesktopFileKind): string {
+  if (kind === 'folder') return 'DIR';
+  if (kind === 'pdf') return 'PDF';
+  if (kind === 'audio') return 'MP3';
+  if (kind === 'video') return 'MP4';
+  if (kind === 'text') return 'TXT';
+  return 'IMG';
+}
 
 let messageTimer = 0;
 function showMessage(text: string, tone: 'ok' | 'error'): void {
@@ -83,7 +145,6 @@ function showMessage(text: string, tone: 'ok' | 'error'): void {
   }, 3200);
 }
 
-/** 登录态过期：退回登录页 */
 function handleAuthError(err: unknown): boolean {
   if (err instanceof ApiError && err.status === 401) {
     state.authed = false;
@@ -105,7 +166,6 @@ function getCover(url: string | null): Promise<HTMLImageElement | null> {
   return hit;
 }
 
-/** 上传前把大图缩一缩：封面最长边 1400，项目图片 2400；本来就小的图原样上传 */
 async function prepareImage(file: File, maxEdge: number): Promise<Blob> {
   const objectUrl = URL.createObjectURL(file);
   try {
@@ -130,8 +190,42 @@ async function prepareImage(file: File, maxEdge: number): Promise<Blob> {
 
 const listOf = (kind: Kind): Array<RemoteTape | RemoteFloppy> => (kind === 'tape' ? state.tapes : state.floppies);
 const findItem = (kind: Kind, id: string | null) => listOf(kind).find((x) => x.id === id) ?? null;
-const isEditing = (kind: Kind, id: string): boolean =>
-  state.draft?.kind === kind && (state.draft as { id: string | null }).id === id;
+const isEditing = (kind: Draft['kind'], id: string): boolean => state.draft?.kind === kind && state.draft.id === id;
+
+function findDesktopNode(id: string | null): DesktopNode | null {
+  if (!id) return null;
+  return state.desktopFiles.find((x) => x.id === id) ?? null;
+}
+
+function currentDesktopItems(): DesktopNode[] {
+  return state.desktopFiles.filter((d) => (d.parentId || null) === state.currentFolderId);
+}
+
+function desktopBreadcrumbs(): DesktopNode[] {
+  const chain: DesktopNode[] = [];
+  let cur = state.currentFolderId;
+  const seen = new Set<string>();
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    const hit = findDesktopNode(cur);
+    if (!hit) break;
+    chain.unshift(hit);
+    cur = hit.parentId || null;
+  }
+  return chain;
+}
+
+function isDescendantDesktopFolder(candidateId: string, rootId: string | null): boolean {
+  if (!rootId) return false;
+  let cur: string | null = candidateId;
+  const seen = new Set<string>();
+  while (cur && !seen.has(cur)) {
+    if (cur === rootId) return true;
+    seen.add(cur);
+    cur = findDesktopNode(cur)?.parentId ?? null;
+  }
+  return false;
+}
 
 function draftTapeSpec(draft: TapeDraft): TapeSpec {
   const bg = draft.accentColor || '#e2622b';
@@ -157,7 +251,7 @@ function render(): void {
       <div class="adm-login">
         <form class="adm-card adm-login-card" data-form="login">
           <h1>书桌后台</h1>
-          <p class="adm-muted">管理磁带（封面 + MP3）、软盘（封面 + 项目）和档案袋里那份简历 PDF。</p>
+          <p class="adm-muted">管理桌面文件、软盘项目、磁带音乐与简历 PDF。</p>
           <label class="adm-field">
             <span>管理员密码</span>
             <input type="password" name="password" autocomplete="current-password" required autofocus />
@@ -171,27 +265,66 @@ function render(): void {
     return;
   }
 
+  // 如果当前所在文件夹被删了，自动退回根目录
+  if (state.currentFolderId && !findDesktopNode(state.currentFolderId)) {
+    state.currentFolderId = null;
+  }
+
+  const navItems: Array<{ tab: Tab; icon: string; label: string; badge: string }> = [
+    { tab: 'desktop', icon: '🖥️', label: '桌面文件', badge: String(state.desktopFiles.length) },
+    { tab: 'floppies', icon: '💾', label: '软盘项目', badge: `${state.floppies.length}/${CATALOG_LIMITS.floppies}` },
+    { tab: 'tapes', icon: '📼', label: '磁带音乐', badge: `${state.tapes.length}/${CATALOG_LIMITS.tapes}` },
+    {
+      tab: 'ambient',
+      icon: '🎧',
+      label: '背景音乐',
+      badge: `${state.ambientTracks.length}/${CATALOG_LIMITS.ambientTracks}`,
+    },
+    { tab: 'profile', icon: '👤', label: '关于与经历', badge: `${state.profile.jobs.length}段` },
+    { tab: 'resume', icon: '📄', label: '个人简历', badge: state.resume ? 'PDF' : '未传' },
+    { tab: 'password', icon: '🔐', label: '账号安全', badge: '' },
+  ];
+
+  const hasEditor = state.tab === 'desktop' || state.tab === 'floppies' || state.tab === 'tapes';
+
   root.innerHTML = `
-    <header class="adm-top">
-      <div class="adm-brand">书桌后台</div>
-      <div class="adm-top-actions">
-        <a class="adm-btn" href="/" target="_blank" rel="noopener">看前台 ↗</a>
-        <button type="button" class="adm-btn" data-act="password">改密码</button>
-        <button type="button" class="adm-btn" data-act="logout">退出</button>
-      </div>
-    </header>
-    <main class="adm-main">
-      <section class="adm-lists">
-        ${resumeSectionHtml()}
-        ${tapeListHtml()}
-        ${floppyListHtml()}
-        <p class="adm-footnote">
-          内置内容不在这里：5 盘合成曲磁带、3 张内置软盘写在
-          <code>src/config/</code> 里，改完重新构建即可。
-        </p>
-      </section>
-      <aside class="adm-editor" id="adm-editor">${editorHtml()}</aside>
-    </main>
+    <div class="adm-shell">
+      <aside class="adm-sidebar">
+        <div class="adm-sidebar-top">
+          <div class="adm-brand-block">
+            <div class="adm-brand">书桌后台</div>
+            <div class="adm-brand-sub">三楼窗前的书桌 · 内容台</div>
+          </div>
+          <nav class="adm-nav" aria-label="后台菜单">
+            ${navItems
+              .map(
+                (item) => `
+              <button type="button" class="adm-nav-item ${state.tab === item.tab ? 'is-active' : ''}" data-act="tab" data-tab="${item.tab}">
+                <span class="adm-nav-left">
+                  <span class="adm-nav-icon" aria-hidden="true">${item.icon}</span>
+                  <span>${item.label}</span>
+                </span>
+                ${item.badge ? `<span class="adm-nav-badge">${item.badge}</span>` : ''}
+              </button>`
+              )
+              .join('')}
+          </nav>
+        </div>
+        <div class="adm-sidebar-foot">
+          <a class="adm-btn wide" href="/" target="_blank" rel="noopener">打开前台书桌 ↗</a>
+          <button type="button" class="adm-btn ghost wide" data-act="logout">退出登录</button>
+        </div>
+      </aside>
+
+      <main class="adm-workspace">
+        <div class="adm-main ${hasEditor ? '' : 'single'}">
+          <section class="adm-lists">
+            ${mainTabHtml()}
+          </section>
+          ${hasEditor ? `<aside class="adm-editor" id="adm-editor">${editorHtml()}</aside>` : ''}
+        </div>
+      </main>
+    </div>
     <div id="adm-toast" class="adm-toast"></div>
   `;
   drawThumbs();
@@ -205,13 +338,353 @@ function render(): void {
   }
 }
 
+function mainTabHtml(): string {
+  switch (state.tab) {
+    case 'desktop':
+      return desktopFilesSectionHtml();
+    case 'floppies':
+      return floppyListHtml();
+    case 'tapes':
+      return tapeListHtml();
+    case 'ambient':
+      return ambientSectionHtml();
+    case 'profile':
+      return profileFormHtml();
+    case 'resume':
+      return resumeSectionHtml();
+    case 'password':
+      return passwordFormHtml();
+  }
+}
+
+function ambientSectionHtml(): string {
+  const tracks = state.ambientTracks;
+  const enabledCount = tracks.filter((t) => t.enabled && t.audioUrl).length;
+  const dirtyCount = state.ambientDirtyIds.size;
+  const full = tracks.length >= CATALOG_LIMITS.ambientTracks;
+
+  const rows = tracks
+    .map((t) => {
+      const pct = Math.round(Math.max(0, Math.min(1, t.volume)) * 100);
+      return `
+        <li class="adm-ambient-row ${t.enabled ? '' : 'is-disabled'}" data-ambient-row="${t.id}">
+          <label class="adm-check" style="margin:0" title="启用/停用该音轨">
+            <input type="checkbox" data-ambient-enabled="${t.id}" ${t.enabled ? 'checked' : ''} />
+          </label>
+          <input type="text" value="${esc(t.title)}" maxlength="60" placeholder="音轨名称" data-ambient-title="${t.id}" />
+          <input
+            type="range"
+            class="adm-ambient-slider"
+            min="0"
+            max="100"
+            step="1"
+            value="${pct}"
+            aria-label="${esc(t.title)} 音量"
+            data-ambient-vol="${t.id}"
+          />
+          <span class="adm-ambient-vol" data-ambient-vol-label="${t.id}">${pct}%</span>
+          <button type="button" class="adm-chip danger" data-act="ambient-del" data-id="${t.id}">删除</button>
+        </li>
+      `;
+    })
+    .join('');
+
+  return `
+    <div class="adm-section">
+      <div class="adm-section-head">
+        <h2>背景音乐（多轨混音） <span class="adm-count">${tracks.length} / ${CATALOG_LIMITS.ambientTracks}</span></h2>
+        <div class="adm-head-actions">
+          <label class="adm-btn primary ${full ? 'is-disabled' : ''}">
+            + 上传音轨
+            <input type="file" accept="audio/*" multiple data-upload="ambient" ${full ? 'disabled' : ''} hidden />
+          </label>
+        </div>
+      </div>
+      <p class="adm-muted">可上传多条环境音轨（雨声、风声、底噪、轻音乐等），独立调节音量并实时试听叠加效果；前台播放磁带时会自动平滑压低背景音乐。</p>
+      ${state.uploading ? `<p class="adm-uploading">${esc(state.uploading)}</p>` : ''}
+
+      <div class="adm-ambient-bar">
+        <button
+          type="button"
+          class="adm-btn ${state.ambientPreviewing ? 'primary' : ''}"
+          data-act="ambient-preview-toggle"
+          ${enabledCount === 0 ? 'disabled' : ''}
+        >
+          ${state.ambientPreviewing ? '⏹ 停止试听' : '▶ 试听总体效果'}
+        </button>
+        <button
+          type="button"
+          class="adm-btn ${dirtyCount > 0 ? 'primary' : ''}"
+          data-act="ambient-save-all"
+          ${dirtyCount === 0 ? 'disabled' : ''}
+        >
+          ${dirtyCount > 0 ? `保存混音设置 (${dirtyCount})` : '已全部保存'}
+        </button>
+        <span class="adm-ambient-status ${state.ambientPreviewing ? 'is-live' : ''}">
+          ${
+            state.ambientPreviewing
+              ? `● 正在实时混音试听（${enabledCount} 条已启用音轨，拖滑块可实时听变化）`
+              : enabledCount > 0
+                ? `已启用 ${enabledCount} / ${tracks.length} 条音轨`
+                : '暂未启用任何音轨'
+          }
+        </span>
+      </div>
+
+      <ul class="adm-ambient-list">
+        ${rows || '<li class="adm-empty">还没有背景音乐音轨。点击右上角「+ 上传音轨」添加（支持一次多选 MP3 / WAV / M4A / OGG / FLAC）。</li>'}
+      </ul>
+    </div>
+  `;
+}
+
+function profileFormHtml(): string {
+  const p = state.profile;
+  const linksHtml = p.links
+    .map(
+      (l, i) => `
+      <div class="adm-skill-row" style="grid-template-columns: 120px minmax(0,1fr) 26px;">
+        <input data-prof-link="label" data-index="${i}" value="${esc(l.label)}" placeholder="名称(如 GitHub)" />
+        <input data-prof-link="url" data-index="${i}" value="${esc(l.url)}" placeholder="https://…" />
+        <button type="button" class="adm-icon danger" data-act="prof-link-del" data-index="${i}" title="删除">×</button>
+      </div>`
+    )
+    .join('');
+
+  const jobsHtml = p.jobs
+    .map(
+      (j, i) => `
+      <div class="adm-block">
+        <div class="adm-block-head">
+          <span class="adm-block-no">工作经历 #${i + 1}</span>
+          <div class="adm-item-actions">
+            <button type="button" class="adm-icon" data-act="prof-job-up" data-index="${i}" ${i === 0 ? 'disabled' : ''}>↑</button>
+            <button type="button" class="adm-icon" data-act="prof-job-down" data-index="${i}" ${i === p.jobs.length - 1 ? 'disabled' : ''}>↓</button>
+            <button type="button" class="adm-icon danger" data-act="prof-job-del" data-index="${i}">×</button>
+          </div>
+        </div>
+        <div class="adm-grid-2">
+          <label class="adm-field"><span>公司名称</span><input data-prof-job="company" data-index="${i}" value="${esc(j.company)}" placeholder="如：北京牛客科技" /></label>
+          <label class="adm-field"><span>时间区间</span><input data-prof-job="period" data-index="${i}" value="${esc(j.period)}" placeholder="如：2022.04 – 2023.06" /></label>
+        </div>
+        <label class="adm-field"><span>担任角色</span><input data-prof-job="role" data-index="${i}" value="${esc(j.role)}" placeholder="如：AI 产品经理 / 交互设计" /></label>
+        <label class="adm-field">
+          <span>核心业绩（每行一条）</span>
+          <textarea data-prof-job="bullets" data-index="${i}" rows="3" placeholder="每行写一条成果…">${esc(j.bullets.join('\n'))}</textarea>
+        </label>
+      </div>`
+    )
+    .join('');
+
+  return `
+    <div class="adm-section">
+      <div class="adm-section-head">
+        <h2>关于与工作经历 <span class="adm-count">同步到 Site 浏览页与 3D 个人介绍</span></h2>
+      </div>
+      <form class="adm-card adm-form" data-form="profile" style="margin-top: 12px;">
+        <div class="adm-field">
+          <span>个人照片（展示在前台「关于我」profile.pict 复古窗口中）</span>
+          <div style="display:flex;align-items:center;gap:16px;margin-top:6px;">
+            <div style="width:92px;height:92px;border-radius:10px;overflow:hidden;border:1px solid rgba(255,255,255,0.14);background:#171d1d;display:grid;place-items:center;flex-shrink:0;">
+              ${
+                p.avatarUrl
+                  ? `<img src="${esc(p.avatarUrl)}" alt="个人照片" style="width:100%;height:100%;object-fit:cover;display:block;" />`
+                  : `<span style="font-size:28px;font-weight:700;color:#8fa6a2;">${esc((p.name || '张').slice(0, 1))}</span>`
+              }
+            </div>
+            <div style="display:flex;flex-direction:column;gap:8px;">
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <label class="adm-btn" style="cursor:pointer;">
+                  ${p.avatarUrl ? '更换个人照片' : '上传个人照片'}
+                  <input type="file" accept="image/*" data-upload="profile-avatar" hidden />
+                </label>
+                ${
+                  p.avatarUrl
+                    ? `<button type="button" class="adm-btn ghost" data-act="prof-avatar-clear">移除照片</button>`
+                    : ''
+                }
+              </div>
+              <span class="adm-hint">支持 JPG / PNG / WebP，建议上传 1:1 方形或半身人像；上传后记得点底部「保存关于与经历」。</span>
+            </div>
+          </div>
+        </div>
+        <div class="adm-grid-2">
+          <label class="adm-field"><span>姓名</span><input data-prof="name" value="${esc(p.name)}" maxlength="40" required /></label>
+          <label class="adm-field"><span>职位头衔</span><input data-prof="role" value="${esc(p.role)}" maxlength="80" placeholder="如：AI 产品经理 · 交互设计出身" /></label>
+          <label class="adm-field"><span>求职状态标语</span><input data-prof="status" value="${esc(p.status)}" maxlength="80" placeholder="如：正在寻找 AI 产品经理机会 · 北京" /></label>
+          <label class="adm-field"><span>所在城市</span><input data-prof="city" value="${esc(p.city)}" maxlength="30" /></label>
+        </div>
+
+        <label class="adm-field">
+          <span>关于我（个人简介）</span>
+          <textarea data-prof="intro" rows="4" maxlength="1000" placeholder="展示在首页与关于我模块…">${esc(p.intro)}</textarea>
+        </label>
+
+        <label class="adm-field">
+          <span>核心技能标签（用逗号或顿号分隔）</span>
+          <input data-prof="skills" value="${esc(p.skills.join('、'))}" placeholder="AI 产品设计、交互架构、B端 SaaS、0→1 落地" />
+        </label>
+
+        <div class="adm-grid-2">
+          <label class="adm-field"><span>邮箱</span><input data-prof="email" value="${esc(p.email)}" placeholder="name@example.com" /></label>
+          <label class="adm-field"><span>微信号</span><input data-prof="wechat" value="${esc(p.wechat)}" placeholder="可选" /></label>
+          <label class="adm-field"><span>手机号</span><input data-prof="phone" value="${esc(p.phone)}" placeholder="可选" /></label>
+        </div>
+
+        <div class="adm-field">
+          <div class="adm-section-head">
+            <span>外部链接（GitHub / 作品集 / 社媒）</span>
+            <button type="button" class="adm-btn small" data-act="prof-link-add">+ 添加链接</button>
+          </div>
+          <div class="adm-skills">${linksHtml || '<span class="adm-hint">暂无外部链接</span>'}</div>
+        </div>
+
+        <div class="adm-field">
+          <div class="adm-section-head">
+            <span>工作经历（${p.jobs.length} 段）</span>
+            <button type="button" class="adm-btn small" data-act="prof-job-add">+ 添加工作经历</button>
+          </div>
+          <div style="display:grid;gap:10px;">${jobsHtml}</div>
+        </div>
+
+        <div class="adm-form-actions">
+          <button type="submit" class="adm-btn primary">保存关于与经历</button>
+        </div>
+      </form>
+    </div>
+  `;
+}
+
+function desktopFilesSectionHtml(): string {
+  const items = currentDesktopItems();
+  const crumbs = desktopBreadcrumbs();
+  const curFolder = findDesktopNode(state.currentFolderId);
+  const full = state.desktopFiles.length >= CATALOG_LIMITS.desktopFiles;
+
+  const rows = items
+    .map((item, i) => {
+      const thumb =
+        item.kind === 'image' && item.fileUrl
+          ? `<div class="adm-df-badge"><img src="${esc(item.fileUrl)}" alt="${esc(item.name)}" loading="lazy" /></div>`
+          : `<div class="adm-df-badge kind-${item.kind}">${desktopBadgeCode(item.kind)}</div>`;
+
+      const childCount =
+        item.kind === 'folder' ? state.desktopFiles.filter((d) => d.parentId === item.id).length : 0;
+      const meta =
+        item.kind === 'folder'
+          ? `文件夹 · ${childCount} 项`
+          : item.kind === 'text'
+            ? `文本笔记 · ${item.textContent.length} 字`
+            : `${desktopKindLabel(item.kind)}${item.fileSize ? ` · ${formatBytes(item.fileSize)}` : ''}${item.fileName ? ` · ${esc(item.fileName)}` : ''}`;
+
+      return `
+      <li class="adm-item ${isEditing('desktop', item.id) ? 'is-active' : ''}" draggable="true" data-df-id="${item.id}" data-df-kind="${item.kind}">
+        ${thumb}
+        <div class="adm-item-main">
+          <div class="adm-item-title">${esc(item.name)}</div>
+          <div class="adm-item-meta">${meta}</div>
+        </div>
+        <div class="adm-item-actions">
+          ${
+            item.kind === 'folder'
+              ? `<button type="button" class="adm-btn small primary" data-act="df-open" data-id="${item.id}">进入</button>`
+              : item.fileUrl
+                ? `<a class="adm-chip" href="${esc(item.fileUrl)}" target="_blank" rel="noopener">预览</a>`
+                : ''
+          }
+          <button type="button" class="adm-chip ${item.published ? 'on' : ''}" data-act="df-toggle" data-id="${item.id}">${item.published ? '显示' : '隐藏'}</button>
+          <button type="button" class="adm-icon" data-act="df-up" data-id="${item.id}" ${i === 0 ? 'disabled' : ''} title="上移">↑</button>
+          <button type="button" class="adm-icon" data-act="df-down" data-id="${item.id}" ${i === items.length - 1 ? 'disabled' : ''} title="下移">↓</button>
+          <button type="button" class="adm-btn small" data-act="df-edit" data-id="${item.id}">编辑</button>
+          <button type="button" class="adm-btn small danger" data-act="df-delete" data-id="${item.id}">删除</button>
+        </div>
+      </li>`;
+    })
+    .join('');
+
+  return `
+    <div class="adm-section">
+      <div class="adm-section-head">
+        <h2>桌面文件配置 <span class="adm-count">${state.desktopFiles.length} / ${CATALOG_LIMITS.desktopFiles}</span></h2>
+        <div class="adm-item-actions">
+          <button type="button" class="adm-btn" data-act="df-new-folder" ${full ? 'disabled' : ''}>+ 新建文件夹</button>
+          <button type="button" class="adm-btn" data-act="df-new-text" ${full ? 'disabled' : ''}>+ 新建文本</button>
+          <label class="adm-btn primary ${full ? 'disabled' : ''}">
+            + 上传文件
+            <input
+              type="file"
+              accept="image/*,.pdf,application/pdf,audio/*,.mp3,.m4a,.wav,.ogg,.flac,video/*,.mp4,.mov,.webm"
+              multiple
+              data-upload="desktop"
+              hidden
+            />
+          </label>
+        </div>
+      </div>
+      <p class="adm-muted">
+        在这里配置的文件夹和文件，会同步显示到 3D 麦金塔桌面与对应文件夹中。支持直接拖拽文件放进文件夹、拖到上方路径移出、拖拽排序，也支持本地拖入图片/PDF/音乐/视频上传。
+      </p>
+
+      <div class="adm-breadcrumb">
+        <div class="adm-crumbs">
+          <button type="button" class="adm-crumb ${state.currentFolderId === null ? 'is-current' : ''}" data-act="df-goto" data-id="" data-drop-folder="">
+            🖥️ 桌面根目录
+          </button>
+          ${crumbs
+            .map(
+              (c, idx) => `
+            <span class="adm-crumb-sep">/</span>
+            <button type="button" class="adm-crumb ${idx === crumbs.length - 1 ? 'is-current' : ''}" data-act="df-goto" data-id="${c.id}" data-drop-folder="${c.id}">
+              📁 ${esc(c.name)}
+            </button>`
+            )
+            .join('')}
+        </div>
+        ${
+          curFolder
+            ? `<button type="button" class="adm-btn small" data-act="df-goto" data-id="${esc(curFolder.parentId ?? '')}">↑ 返回上一级</button>`
+            : ''
+        }
+      </div>
+
+      ${state.uploading ? `<div class="adm-uploading">${esc(state.uploading)}</div>` : ''}
+
+      <div class="adm-dropzone" data-dropzone="desktop">
+        <div>
+          <strong>把文件拖到这里上传到「${esc(curFolder?.name ?? '桌面根目录')}」</strong>
+          <div class="adm-hint">自动识别图片 / PDF / 音乐 / 视频，单个文件最大 200 MB</div>
+        </div>
+        <label class="adm-btn small">
+          选择本地文件…
+          <input
+            type="file"
+            accept="image/*,.pdf,application/pdf,audio/*,.mp3,.m4a,.wav,.ogg,.flac,video/*,.mp4,.mov,.webm"
+            multiple
+            data-upload="desktop"
+            hidden
+          />
+        </label>
+      </div>
+
+      <ul class="adm-list">
+        ${
+          rows ||
+          `<li class="adm-empty">${
+            curFolder ? `「${esc(curFolder.name)}」里还没有文件，点右上角新建或上传即可。` : '桌面上还没有自定义文件。点「+ 新建文件夹」或「+ 上传文件」即可同步到麦金塔桌面。'
+          }</li>`
+        }
+      </ul>
+    </div>
+  `;
+}
+
 function resumeSectionHtml(): string {
   const pdf = state.resume;
   const busy = state.uploading.includes('简历');
   return `
     <div class="adm-section">
       <div class="adm-section-head">
-        <h2>简历 <span class="adm-count">档案袋 A4</span></h2>
+        <h2>个人简历 <span class="adm-count">档案袋 A4</span></h2>
         ${
           pdf
             ? `<label class="adm-btn">换一份 PDF<input type="file" accept="application/pdf,.pdf" data-upload="pdf" hidden /></label>`
@@ -276,7 +749,7 @@ function tapeListHtml(): string {
   return `
     <div class="adm-section">
       <div class="adm-section-head">
-        <h2>磁带 <span class="adm-count">${state.tapes.length} / ${CATALOG_LIMITS.tapes}</span></h2>
+        <h2>磁带音乐 <span class="adm-count">${state.tapes.length} / ${CATALOG_LIMITS.tapes}</span></h2>
         <button type="button" class="adm-btn primary" data-act="new" data-kind="tape" ${state.tapes.length >= CATALOG_LIMITS.tapes ? 'disabled' : ''}>+ 新增磁带</button>
       </div>
       <p class="adm-muted">每盘一首歌：上传封面和 MP3。排在最前面的先放进磁带盒，每 5 盘一盒。</p>
@@ -303,11 +776,11 @@ function floppyListHtml(): string {
   return `
     <div class="adm-section">
       <div class="adm-section-head">
-        <h2>软盘 <span class="adm-count">${state.floppies.length} / ${CATALOG_LIMITS.floppies}</span></h2>
+        <h2>软盘项目 <span class="adm-count">${state.floppies.length} / ${CATALOG_LIMITS.floppies}</span></h2>
         <button type="button" class="adm-btn primary" data-act="new" data-kind="floppy" ${state.floppies.length >= CATALOG_LIMITS.floppies ? 'disabled' : ''}>+ 新增软盘</button>
       </div>
       <p class="adm-muted">每张软盘一个项目：上传软盘封面和项目图片。封面会作为真实软盘封面摆在桌面上，插进电脑后翻页看图。</p>
-      <ul class="adm-list">${rows || '<li class="adm-empty">还没有上传的软盘。前台会先放内置的 3 张软盘。</li>'}</ul>
+      <ul class="adm-list">${rows || '<li class="adm-empty">还没有软盘项目，点击右上角「+ 新增软盘」添加。</li>'}</ul>
     </div>
   `;
 }
@@ -315,36 +788,119 @@ function floppyListHtml(): string {
 function editorHtml(): string {
   const d = state.draft;
   if (!d) {
+    const tips =
+      state.tab === 'desktop'
+        ? `
+          <li>点击「+ 新建文件夹」可在当前目录建立文件夹，支持多层嵌套。</li>
+          <li>点击「+ 上传文件」或把文件拖进虚线框，支持图片 / PDF / 音乐 / 视频。</li>
+          <li>保存后的所有文件会同步出现在 3D 麦金塔桌面上，点开即可浏览、播放或查看。</li>`
+        : state.tab === 'tapes'
+          ? `
+          <li>点左侧任意一盘磁带编辑，或点右上角「+ 新增磁带」。</li>
+          <li>封面会印在磁带标签上，MP3 会从磁带机里放出来。</li>`
+          : `
+          <li>点左侧任意一张软盘编辑，或点右上角「+ 新增软盘」。</li>
+          <li>封面会作为真实 3D 软盘贴纸，插盘后会在麦金塔屏幕内打开项目内容。</li>`;
+
     return `
       <div class="adm-card adm-editor-empty">
-        <h3>编辑</h3>
-        <p class="adm-muted">左边选一条来编辑，或者新增一盘磁带 / 一张软盘。</p>
-        <ul class="adm-tips">
-          <li>简历：档案袋里那几页 A4，传一份 PDF 就完事。</li>
-          <li>磁带：封面 + MP3。封面会印在磁带标签上，MP3 会从磁带机里放出来。</li>
-          <li>软盘：封面 + 项目图片。封面就是桌面上那张软盘的盘面。</li>
-          <li>保存后刷新前台即可看到。</li>
-        </ul>
+        <h3>详情与编辑</h3>
+        <p class="adm-muted">从左侧列表中选一项进行编辑，或新建内容。</p>
+        <ul class="adm-tips">${tips}</ul>
       </div>
     `;
   }
   const uploading = state.uploading ? `<div class="adm-uploading">${esc(state.uploading)}</div>` : '';
-  if (d.kind === 'password') return uploading + passwordFormHtml();
+  if (d.kind === 'desktop') return uploading + desktopFormHtml(d);
   return uploading + (d.kind === 'tape' ? tapeFormHtml(d) : floppyFormHtml(d));
+}
+
+function desktopFormHtml(draft: Extract<Draft, { kind: 'desktop' }>): string {
+  const d = draft.data;
+  const folders = state.desktopFiles.filter(
+    (node) => node.kind === 'folder' && !isDescendantDesktopFolder(node.id, draft.id)
+  );
+  const parentOptions = [
+    `<option value="" ${!d.parentId ? 'selected' : ''}>🖥️ 桌面根目录</option>`,
+    ...folders.map(
+      (f) => `<option value="${esc(f.id)}" ${d.parentId === f.id ? 'selected' : ''}>📁 ${esc(f.name)}</option>`
+    ),
+  ].join('');
+
+  let previewHtml = '';
+  if (d.kind === 'image' && d.fileUrl) {
+    previewHtml = `<div class="adm-df-preview-box"><img src="${esc(d.fileUrl)}" alt="${esc(d.name)}" /></div>`;
+  } else if (d.kind === 'audio' && d.fileUrl) {
+    previewHtml = `<div class="adm-df-preview-box"><audio class="adm-audio" controls preload="metadata" src="${esc(d.fileUrl)}"></audio></div>`;
+  } else if (d.kind === 'video' && d.fileUrl) {
+    previewHtml = `<div class="adm-df-preview-box"><video controls preload="metadata" src="${esc(d.fileUrl)}"></video></div>`;
+  } else if (d.kind === 'pdf' && d.fileUrl) {
+    previewHtml = `<div class="adm-df-preview-box">
+      <div class="adm-item-meta">PDF 文档：${esc(d.fileName || d.name)} ${d.fileSize ? `(${formatBytes(d.fileSize)})` : ''}</div>
+      <a class="adm-btn small" href="${esc(d.fileUrl)}" target="_blank" rel="noopener">新窗口打开 PDF ↗</a>
+    </div>`;
+  }
+
+  return `
+    <form class="adm-card adm-form" data-form="desktop">
+      <h3>${draft.id ? `编辑${desktopKindLabel(d.kind)}` : `新建${desktopKindLabel(d.kind)}`}</h3>
+      <label class="adm-field">
+        <span>名称（显示在麦金塔图标下方）</span>
+        <input data-field="name" value="${esc(d.name)}" maxlength="80" placeholder="例如：设计作品集 / 演示视频.mp4" required />
+      </label>
+
+      <label class="adm-field">
+        <span>所在位置</span>
+        <select data-field="parentId">${parentOptions}</select>
+      </label>
+
+      ${previewHtml}
+
+      ${
+        d.kind !== 'folder' && d.kind !== 'text'
+          ? `<div class="adm-field">
+              <span>替换文件（支持图片 / PDF / 音乐 / 视频）</span>
+              <label class="adm-btn wide">重新上传文件<input type="file" accept="image/*,.pdf,application/pdf,audio/*,.mp3,.m4a,.wav,.ogg,.flac,video/*,.mp4,.mov,.webm" data-upload="desktop-replace" hidden /></label>
+            </div>`
+          : ''
+      }
+
+      ${
+        d.kind === 'text'
+          ? `<label class="adm-field">
+              <span>文本正文</span>
+              <textarea data-field="textContent" rows="8" maxlength="8000" placeholder="在麦金塔里打开后显示的文字…">${esc(d.textContent)}</textarea>
+            </label>`
+          : ''
+      }
+
+      <label class="adm-check"><input type="checkbox" data-field="published" ${d.published ? 'checked' : ''} /> 在前台麦金塔桌面显示</label>
+
+      <div class="adm-form-actions">
+        <button type="submit" class="adm-btn primary">保存</button>
+        <button type="button" class="adm-btn" data-act="cancel">取消</button>
+        ${draft.id ? `<button type="button" class="adm-btn danger" data-act="df-delete" data-id="${draft.id}">删除</button>` : ''}
+      </div>
+    </form>
+  `;
 }
 
 function passwordFormHtml(): string {
   return `
-    <form class="adm-card adm-form" data-form="password">
-      <h3>改密码</h3>
-      <label class="adm-field"><span>当前密码</span><input type="password" name="current" autocomplete="current-password" required /></label>
-      <label class="adm-field"><span>新密码（至少 8 位）</span><input type="password" name="next" minlength="8" autocomplete="new-password" required /></label>
-      <label class="adm-field"><span>再输一遍</span><input type="password" name="confirm" minlength="8" autocomplete="new-password" required /></label>
-      <div class="adm-form-actions">
-        <button type="submit" class="adm-btn primary">保存</button>
-        <button type="button" class="adm-btn" data-act="cancel">取消</button>
+    <div class="adm-section">
+      <div class="adm-section-head">
+        <h2>账号安全</h2>
       </div>
-    </form>
+      <form class="adm-card adm-form" data-form="password" style="margin-top: 12px;">
+        <h3>修改管理员密码</h3>
+        <label class="adm-field"><span>当前密码</span><input type="password" name="current" autocomplete="current-password" required /></label>
+        <label class="adm-field"><span>新密码（至少 8 位）</span><input type="password" name="next" minlength="8" autocomplete="new-password" required /></label>
+        <label class="adm-field"><span>再输一遍</span><input type="password" name="confirm" minlength="8" autocomplete="new-password" required /></label>
+        <div class="adm-form-actions">
+          <button type="submit" class="adm-btn primary">保存新密码</button>
+        </div>
+      </form>
+    </div>
   `;
 }
 
@@ -387,42 +943,76 @@ function tapeFormHtml(draft: Extract<Draft, { kind: 'tape' }>): string {
 
 function floppyFormHtml(draft: Extract<Draft, { kind: 'floppy' }>): string {
   const d = draft.data;
-  const pages = d.pages
+  const galleryHtml = d.gallery
     .map(
-      (url, i) => `
-      <div class="adm-page">
-        <img src="${esc(url)}" alt="第 ${i + 1} 张" loading="lazy" />
-        <span class="adm-page-no">${i + 1}</span>
-        <div class="adm-page-actions">
-          <button type="button" class="adm-icon" data-act="page-up" data-index="${i}" ${i === 0 ? 'disabled' : ''} title="前移">‹</button>
-          <button type="button" class="adm-icon" data-act="page-down" data-index="${i}" ${i === d.pages.length - 1 ? 'disabled' : ''} title="后移">›</button>
-          <button type="button" class="adm-icon danger" data-act="page-del" data-index="${i}" title="移除">×</button>
+      (g, i) => `
+      <div class="adm-block">
+        <div class="adm-block-head">
+          <span class="adm-block-no">展示图 #${i + 1}</span>
+          <div class="adm-item-actions">
+            <button type="button" class="adm-icon" data-act="page-up" data-index="${i}" ${i === 0 ? 'disabled' : ''} title="前移">↑</button>
+            <button type="button" class="adm-icon" data-act="page-down" data-index="${i}" ${i === d.gallery.length - 1 ? 'disabled' : ''} title="后移">↓</button>
+            <button type="button" class="adm-icon danger" data-act="page-del" data-index="${i}" title="移除">×</button>
+          </div>
         </div>
+        <div style="display:grid;grid-template-columns:84px minmax(0,1fr);gap:10px;align-items:start;">
+          <img src="${esc(g.image)}" alt="第 ${i + 1} 张" loading="lazy" style="width:84px;height:64px;object-fit:cover;border-radius:6px;border:1px solid var(--adm-line);" />
+          <div style="display:grid;gap:6px;">
+            <input data-gallery="title" data-index="${i}" value="${esc(g.title)}" maxlength="80" placeholder="图片标题（可选）" />
+            <textarea data-gallery="caption" data-index="${i}" rows="2" maxlength="600" placeholder="图片说明文字（可选）">${esc(g.caption)}</textarea>
+          </div>
+        </div>
+      </div>`
+    )
+    .join('');
+
+  const metricsHtml = d.metrics
+    .map(
+      (m, i) => `
+      <div class="adm-skill-row" style="grid-template-columns: 110px minmax(0,1fr) 26px;">
+        <input data-metric="value" data-index="${i}" value="${esc(m.value)}" maxlength="30" placeholder="如：+37%" />
+        <input data-metric="label" data-index="${i}" value="${esc(m.label)}" maxlength="60" placeholder="如：HR 操作效率提升" />
+        <button type="button" class="adm-icon danger" data-act="metric-del" data-index="${i}" title="删除">×</button>
+      </div>`
+    )
+    .join('');
+
+  const challengesHtml = d.challenges
+    .map(
+      (c, i) => `
+      <div class="adm-block">
+        <div class="adm-block-head">
+          <span class="adm-block-no">难点与方案 #${i + 1}</span>
+          <button type="button" class="adm-icon danger" data-act="challenge-del" data-index="${i}" title="删除">×</button>
+        </div>
+        <input data-challenge="title" data-index="${i}" value="${esc(c.title)}" maxlength="80" placeholder="难点标题（如：复杂招聘状态流转难以一眼看清）" />
+        <textarea data-challenge="problem" data-index="${i}" rows="2" maxlength="800" placeholder="遇到的具体难点 / 约束…">${esc(c.problem)}</textarea>
+        <textarea data-challenge="solution" data-index="${i}" rows="3" maxlength="1000" placeholder="我的解决方案与设计推导…">${esc(c.solution)}</textarea>
       </div>`
     )
     .join('');
 
   return `
     <form class="adm-card adm-form" data-form="floppy">
-      <h3>${draft.id ? '编辑软盘' : '新增软盘'}</h3>
+      <h3>${draft.id ? '编辑软盘项目' : '新增软盘项目'}</h3>
       <label class="adm-field">
-        <span>项目标题</span>
-        <input data-field="title" value="${esc(d.title)}" maxlength="80" placeholder="比如：AI 对话式电商" required />
+        <span>项目名称</span>
+        <input data-field="title" value="${esc(d.title)}" maxlength="80" placeholder="比如：PPLAI 无限画布 / HR SaaS 候选人管理重构" required />
       </label>
 
       <div class="adm-preview-row">
         <canvas class="adm-preview" data-preview="floppy" width="384" height="384"></canvas>
         <div class="adm-preview-side">
-          <label class="adm-btn wide">上传软盘封面<input type="file" accept="image/*" data-upload="cover" hidden /></label>
+          <label class="adm-btn wide">上传项目封面<input type="file" accept="image/*" data-upload="cover" hidden /></label>
           ${d.coverUrl ? '<button type="button" class="adm-btn ghost wide" data-act="clear-cover">去掉封面</button>' : ''}
           <label class="adm-field">
-            <span>封面贴法</span>
+            <span>软盘封面贴法</span>
             <select data-field="coverFit">
               <option value="cover" ${d.coverFit === 'cover' ? 'selected' : ''}>铺满盘面（裁掉溢出）</option>
               <option value="contain" ${d.coverFit === 'contain' ? 'selected' : ''}>完整显示（四周露壳）</option>
             </select>
           </label>
-          <p class="adm-hint">封面会盖住整张盘面，右上角保留金属滑盖。</p>
+          <p class="adm-hint">同时用于 3D 软盘盘面和 Site 列表封面。</p>
         </div>
       </div>
 
@@ -432,12 +1022,12 @@ function floppyFormHtml(draft: Extract<Draft, { kind: 'floppy' }>): string {
           <input data-field="shortTitle" value="${esc(d.shortTitle)}" maxlength="24" placeholder="没封面时写在标签上" />
         </label>
         <label class="adm-field">
-          <span>时间</span>
-          <input data-field="period" value="${esc(d.period)}" maxlength="24" placeholder="2026" />
+          <span>时间（开始 – 结束）</span>
+          <input data-field="period" value="${esc(d.period)}" maxlength="40" placeholder="如：2025.06 – 2026.02" />
         </label>
         <label class="adm-field">
-          <span>角色</span>
-          <input data-field="role" value="${esc(d.role)}" maxlength="60" placeholder="产品经理 / 交互设计" />
+          <span>担任角色</span>
+          <input data-field="role" value="${esc(d.role)}" maxlength="60" placeholder="如：AI 产品经理 / 交互设计" />
         </label>
         <label class="adm-field inline">
           <span>主题色</span>
@@ -445,30 +1035,71 @@ function floppyFormHtml(draft: Extract<Draft, { kind: 'floppy' }>): string {
         </label>
       </div>
 
-      <label class="adm-field">
-        <span>一句话简介</span>
-        <textarea data-field="summary" rows="3" maxlength="600" placeholder="插盘后显示在项目开头">${esc(d.summary)}</textarea>
-      </label>
-
-      <div class="adm-field">
-        <span>项目图片（${d.pages.length} / ${CATALOG_LIMITS.pages}）</span>
-        <div class="adm-pages">
-          ${pages}
-          <label class="adm-btn adm-page-add">+ 上传图片<input type="file" accept="image/*" multiple data-upload="page" hidden /></label>
-        </div>
-        <em class="adm-hint">按顺序翻页阅读；可以一次选多张。</em>
+      <div class="adm-grid-2">
+        <label class="adm-field">
+          <span>亮点成果徽章（选填）</span>
+          <input data-field="highlight" value="${esc(d.highlight)}" maxlength="40" placeholder="如：核心任务耗时 -48% / 已上线" />
+        </label>
+        <label class="adm-field">
+          <span>技能 / 关键词标签（逗号分隔）</span>
+          <input data-field="tagsText" value="${esc(d.tagsText)}" maxlength="200" placeholder="AI 产品、信息架构、0→1" />
+        </label>
       </div>
 
       <label class="adm-field">
-        <span>外部链接（可选）</span>
-        <input data-field="linkUrl" value="${esc(d.linkUrl)}" placeholder="https://…" inputmode="url" />
-        <em class="adm-hint">填了的话，插盘后可以在屏内窗口里点开。</em>
+        <span>一句话项目介绍</span>
+        <textarea data-field="summary" rows="2" maxlength="600" placeholder="展示在项目卡片和详情页顶部">${esc(d.summary)}</textarea>
       </label>
+
+      <div class="adm-grid-2">
+        <label class="adm-field">
+          <span>线上访问地址（选填）</span>
+          <input data-field="linkUrl" value="${esc(d.linkUrl)}" placeholder="https://…" inputmode="url" />
+        </label>
+        <label class="adm-field">
+          <span>访问按钮文案（选填）</span>
+          <input data-field="linkLabel" value="${esc(d.linkLabel)}" maxlength="30" placeholder="默认：访问线上项目" />
+        </label>
+      </div>
+
+      <div class="adm-field">
+        <div class="adm-section-head">
+          <span>核心数据指标（选填，推荐 2~4 项）</span>
+          <button type="button" class="adm-btn small" data-act="metric-add">+ 添加指标</button>
+        </div>
+        <div class="adm-skills">${metricsHtml || '<span class="adm-hint">可选：展示量化成果，如 +37% / 78.79%</span>'}</div>
+      </div>
+
+      <label class="adm-field">
+        <span>项目背景（选填）</span>
+        <textarea data-field="background" rows="3" maxlength="2000" placeholder="产品定位、业务目标与背景…">${esc(d.background)}</textarea>
+      </label>
+
+      <label class="adm-field">
+        <span>遇到的问题 / 痛点（选填）</span>
+        <textarea data-field="problem" rows="3" maxlength="2000" placeholder="旧版卡点、用户痛点或业务核心矛盾…">${esc(d.problem)}</textarea>
+      </label>
+
+      <div class="adm-field">
+        <div class="adm-section-head">
+          <span>项目展示图文（${d.gallery.length} / ${CATALOG_LIMITS.pages}）</span>
+          <label class="adm-btn small primary">+ 上传展示图<input type="file" accept="image/*" multiple data-upload="page" hidden /></label>
+        </div>
+        <div style="display:grid;gap:8px;">${galleryHtml || '<span class="adm-hint">可上传界面截图/流程图，并给每张图配标题与说明；纯线上项目可不传或只传 1~2 张。</span>'}</div>
+      </div>
+
+      <div class="adm-field">
+        <div class="adm-section-head">
+          <span>难点与解决方案（选填）</span>
+          <button type="button" class="adm-btn small" data-act="challenge-add">+ 添加难点</button>
+        </div>
+        <div style="display:grid;gap:8px;">${challengesHtml || '<span class="adm-hint">可选：拆解项目中最有难度的设计/产品问题与你的解法</span>'}</div>
+      </div>
 
       <label class="adm-check"><input type="checkbox" data-field="published" ${d.published ? 'checked' : ''} /> 在前台显示</label>
 
       <div class="adm-form-actions">
-        <button type="submit" class="adm-btn primary">保存</button>
+        <button type="submit" class="adm-btn primary">保存项目</button>
         <button type="button" class="adm-btn" data-act="cancel">取消</button>
         ${draft.id ? `<button type="button" class="adm-btn danger" data-act="delete" data-kind="floppy" data-id="${draft.id}">删除</button>` : ''}
       </div>
@@ -476,7 +1107,6 @@ function floppyFormHtml(draft: Extract<Draft, { kind: 'floppy' }>): string {
   `;
 }
 
-/** 只重画编辑面板（上传、排序图片之后用），不动左边的列表 */
 function renderEditor(): void {
   const panel = document.getElementById('adm-editor');
   if (!panel) return;
@@ -484,7 +1114,6 @@ function renderEditor(): void {
   drawPreview();
 }
 
-/** 列表里的缩略图：和 3D 场景用的是同一套画法 */
 function drawThumbs(): void {
   root.querySelectorAll<HTMLCanvasElement>('canvas[data-thumb]').forEach((canvas) => {
     const id = canvas.dataset.id ?? '';
@@ -511,12 +1140,11 @@ function drawThumbs(): void {
   });
 }
 
-/** 编辑面板里的大预览：跟着表单内容实时重画 */
 function drawPreview(): void {
   const d = state.draft;
   const canvas = root.querySelector<HTMLCanvasElement>('canvas[data-preview]');
   const ctx = canvas?.getContext('2d');
-  if (!d || d.kind === 'password' || !canvas || !ctx) return;
+  if (!d || d.kind === 'desktop' || !canvas || !ctx) return;
 
   if (d.kind === 'tape') {
     const spec = draftTapeSpec(d.data);
@@ -534,14 +1162,140 @@ function drawPreview(): void {
   }
 }
 
-// ———————————————————— 数据 ————————————————————
+// ———————————————————— 数据与动作 ————————————————————
 
 async function refresh(): Promise<void> {
   const data = await api.catalog();
   state.tapes = data.tapes;
   state.floppies = data.floppies;
+  state.ambientTracks = data.ambientTracks ?? [];
+  state.ambientDirtyIds.clear();
   state.resume = data.resume ?? null;
+  state.desktopFiles = data.desktopFiles ?? [];
+  state.profile = data.profile ? { ...getDefaultSiteProfile(), ...data.profile } : getDefaultSiteProfile();
+  syncAmbientPreviewAudio();
   render();
+}
+
+const ambientAudioMap = new Map<string, HTMLAudioElement>();
+
+function syncAmbientPreviewAudio(): void {
+  if (!state.ambientPreviewing || state.tab !== 'ambient' || !state.authed) {
+    for (const audio of ambientAudioMap.values()) {
+      audio.pause();
+      audio.src = '';
+    }
+    ambientAudioMap.clear();
+    return;
+  }
+
+  const activeIds = new Set<string>();
+  for (const track of state.ambientTracks) {
+    if (!track.enabled || !track.audioUrl) continue;
+    activeIds.add(track.id);
+    let audio = ambientAudioMap.get(track.id);
+    if (!audio) {
+      audio = new Audio(track.audioUrl);
+      audio.loop = true;
+      audio.preload = 'auto';
+      ambientAudioMap.set(track.id, audio);
+    } else if (!audio.src.endsWith(track.audioUrl)) {
+      audio.src = track.audioUrl;
+    }
+    audio.volume = Math.max(0, Math.min(1, track.volume));
+    if (audio.paused) {
+      void audio.play().catch(() => {});
+    }
+  }
+
+  for (const [id, audio] of ambientAudioMap.entries()) {
+    if (!activeIds.has(id)) {
+      audio.pause();
+      audio.src = '';
+      ambientAudioMap.delete(id);
+    }
+  }
+}
+
+async function uploadAmbientTracks(files: File[]): Promise<void> {
+  const remaining = CATALOG_LIMITS.ambientTracks - state.ambientTracks.length;
+  if (remaining <= 0) {
+    showMessage(`背景音乐最多 ${CATALOG_LIMITS.ambientTracks} 条音轨`, 'error');
+    return;
+  }
+  const batch = files.slice(0, remaining);
+  let added = 0;
+  try {
+    for (let i = 0; i < batch.length; i += 1) {
+      const file = batch[i];
+      state.uploading = `正在上传音轨 ${i + 1}/${batch.length}：${file.name}…`;
+      render();
+      const url = await api.upload('audio', file, file.name);
+      const baseTitle = file.name.replace(/\.[^.]+$/, '').slice(0, 60) || `音轨 ${state.ambientTracks.length + 1}`;
+      const { item: created } = await api.createAmbientTrack({
+        title: baseTitle,
+        audioUrl: url,
+        volume: 0.5,
+        enabled: true,
+      });
+      state.ambientTracks.push(created);
+      added += 1;
+    }
+    showMessage(`已上传 ${added} 条背景音乐音轨`, 'ok');
+    syncAmbientPreviewAudio();
+  } catch (err) {
+    if (handleAuthError(err)) return;
+    showMessage(errText(err), 'error');
+  } finally {
+    state.uploading = '';
+    render();
+  }
+}
+
+async function saveAllAmbientTracks(): Promise<void> {
+  const ids = [...state.ambientDirtyIds];
+  if (ids.length === 0) return;
+  try {
+    for (const id of ids) {
+      const track = state.ambientTracks.find((t) => t.id === id);
+      if (!track) continue;
+      const { item: updated } = await api.updateAmbientTrack(id, {
+        title: track.title,
+        audioUrl: track.audioUrl,
+        volume: track.volume,
+        enabled: track.enabled,
+      });
+      const idx = state.ambientTracks.findIndex((t) => t.id === id);
+      if (idx >= 0) state.ambientTracks[idx] = updated;
+      state.ambientDirtyIds.delete(id);
+    }
+    showMessage('背景音乐混音设置已保存，前台将同步生效', 'ok');
+    syncAmbientPreviewAudio();
+    render();
+  } catch (err) {
+    if (handleAuthError(err)) return;
+    showMessage(errText(err), 'error');
+  }
+}
+
+async function removeAmbientTrack(id: string): Promise<void> {
+  const target = state.ambientTracks.find((t) => t.id === id);
+  if (!target) return;
+  if (!window.confirm(`确定删除音轨「${target.title}」？`)) return;
+  try {
+    await api.deleteAmbientTrack(id);
+    state.ambientTracks = state.ambientTracks.filter((t) => t.id !== id);
+    state.ambientDirtyIds.delete(id);
+    if (state.ambientTracks.filter((t) => t.enabled).length === 0) {
+      state.ambientPreviewing = false;
+    }
+    syncAmbientPreviewAudio();
+    showMessage('已删除音轨', 'ok');
+    render();
+  } catch (err) {
+    if (handleAuthError(err)) return;
+    showMessage(errText(err), 'error');
+  }
 }
 
 function startEdit(kind: Kind, id: string | null): void {
@@ -560,6 +1314,10 @@ function startEdit(kind: Kind, id: string | null): void {
     };
   } else {
     const f = id ? (findItem('floppy', id) as RemoteFloppy | null) : null;
+    const gallery: ProjectGalleryItem[] =
+      f?.gallery && f.gallery.length > 0
+        ? f.gallery.map((g) => ({ ...g }))
+        : (f?.pages ?? []).map((image) => ({ image, title: '', caption: '' }));
     state.draft = {
       kind: 'floppy',
       id,
@@ -572,8 +1330,15 @@ function startEdit(kind: Kind, id: string | null): void {
         accentColor: f?.accentColor ?? '#2f6fed',
         coverUrl: f?.coverUrl ?? null,
         coverFit: f?.coverFit ?? 'cover',
-        pages: f ? [...f.pages] : [],
         linkUrl: f?.linkUrl ?? '',
+        linkLabel: f?.linkLabel ?? '',
+        highlight: f?.highlight ?? '',
+        tagsText: (f?.tags ?? []).join('、'),
+        background: f?.background ?? '',
+        problem: f?.problem ?? '',
+        metrics: (f?.metrics ?? []).map((m) => ({ ...m })),
+        gallery,
+        challenges: (f?.challenges ?? []).map((c) => ({ ...c })),
         published: f?.published ?? true,
       },
     };
@@ -582,21 +1347,234 @@ function startEdit(kind: Kind, id: string | null): void {
   document.getElementById('adm-editor')?.scrollIntoView({ block: 'nearest' });
 }
 
+function startDesktopDraft(kind: DesktopFileKind, id: string | null): void {
+  const hit = id ? findDesktopNode(id) : null;
+  state.draft = {
+    kind: 'desktop',
+    id,
+    data: {
+      parentId: hit ? hit.parentId : state.currentFolderId,
+      name: hit?.name ?? (kind === 'folder' ? '新建文件夹' : '新建文本.txt'),
+      kind: hit?.kind ?? kind,
+      fileUrl: hit?.fileUrl ?? null,
+      fileName: hit?.fileName ?? null,
+      fileSize: hit?.fileSize ?? 0,
+      textContent: hit?.textContent ?? '',
+      published: hit?.published ?? true,
+    },
+  };
+  render();
+  document.getElementById('adm-editor')?.scrollIntoView({ block: 'nearest' });
+}
+
 async function save(): Promise<void> {
   const d = state.draft;
-  if (!d || d.kind === 'password') return;
+  if (!d) return;
   try {
     if (d.kind === 'tape') {
       if (d.id) await api.updateTape(d.id, d.data);
       else await api.createTape(d.data);
-    } else {
-      const payload = { ...d.data, linkUrl: d.data.linkUrl.trim() || null };
+    } else if (d.kind === 'floppy') {
+      const tags = d.data.tagsText
+        .split(/[,，、\n]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const payload: Partial<RemoteFloppy> = {
+        title: d.data.title,
+        shortTitle: d.data.shortTitle,
+        period: d.data.period,
+        role: d.data.role,
+        summary: d.data.summary,
+        accentColor: d.data.accentColor,
+        coverUrl: d.data.coverUrl,
+        coverFit: d.data.coverFit,
+        pages: d.data.gallery.map((g) => g.image),
+        gallery: d.data.gallery,
+        linkUrl: d.data.linkUrl.trim() || null,
+        linkLabel: d.data.linkLabel.trim(),
+        highlight: d.data.highlight.trim(),
+        tags,
+        background: d.data.background,
+        problem: d.data.problem,
+        metrics: d.data.metrics.filter((m) => m.value.trim() || m.label.trim()),
+        challenges: d.data.challenges.filter((c) => c.title.trim() || c.problem.trim() || c.solution.trim()),
+        published: d.data.published,
+      };
       if (d.id) await api.updateFloppy(d.id, payload);
       else await api.createFloppy(payload);
+    } else {
+      const payload = { ...d.data, parentId: d.data.parentId || null };
+      if (d.id) await api.updateDesktopFile(d.id, payload);
+      else await api.createDesktopFile(payload);
     }
     state.draft = null;
     await refresh();
     showMessage('已保存，刷新前台就能看到', 'ok');
+  } catch (err) {
+    if (handleAuthError(err)) return;
+    showMessage(errText(err), 'error');
+  }
+}
+
+function groupToDesktopKind(group?: string): DesktopFileKind | null {
+  if (group === 'image') return 'image';
+  if (group === 'doc') return 'pdf';
+  if (group === 'audio') return 'audio';
+  if (group === 'video') return 'video';
+  return null;
+}
+
+async function uploadDesktopFiles(files: File[]): Promise<void> {
+  let okCount = 0;
+  for (const file of files) {
+    if (state.desktopFiles.length + okCount >= CATALOG_LIMITS.desktopFiles) {
+      showMessage(`桌面文件与文件夹总数最多 ${CATALOG_LIMITS.desktopFiles} 项`, 'error');
+      break;
+    }
+    state.uploading = `正在上传 ${file.name}…`;
+    render();
+    try {
+      const res = await api.uploadFile('desktop', file, file.name, (ratio) => {
+        const msg = `正在上传 ${file.name}… ${Math.round(ratio * 100)}%`;
+        state.uploading = msg;
+        const bar = root.querySelector('.adm-uploading');
+        if (bar) bar.textContent = msg;
+      });
+      const kind = groupToDesktopKind(res.group);
+      if (!kind) throw new Error(`「${file.name}」类型不支持`);
+      await api.createDesktopFile({
+        parentId: state.currentFolderId,
+        name: file.name.slice(0, 80),
+        kind,
+        fileUrl: res.url,
+        fileName: file.name,
+        fileSize: res.bytes ?? file.size,
+        published: true,
+      });
+      okCount += 1;
+    } catch (err) {
+      if (handleAuthError(err)) return;
+      showMessage(errText(err), 'error');
+    }
+  }
+  state.uploading = '';
+  await refresh();
+  if (okCount > 0) {
+    showMessage(`已上传 ${okCount} 个文件到「${findDesktopNode(state.currentFolderId)?.name ?? '桌面根目录'}」`, 'ok');
+  }
+}
+
+async function replaceDesktopDraftFile(file: File): Promise<void> {
+  const d = state.draft;
+  if (!d || d.kind !== 'desktop') return;
+  state.uploading = `正在上传 ${file.name}…`;
+  renderEditor();
+  try {
+    const res = await api.uploadFile('desktop', file, file.name, (ratio) => {
+      const msg = `正在上传 ${file.name}… ${Math.round(ratio * 100)}%`;
+      state.uploading = msg;
+      const bar = root.querySelector('#adm-editor .adm-uploading');
+      if (bar) bar.textContent = msg;
+    });
+    const kind = groupToDesktopKind(res.group);
+    if (!kind) throw new Error('不支持的文件类型');
+    if (state.draft !== d) return;
+    d.data.kind = kind;
+    d.data.fileUrl = res.url;
+    d.data.fileName = file.name;
+    d.data.fileSize = res.bytes ?? file.size;
+  } catch (err) {
+    if (handleAuthError(err)) return;
+    showMessage(errText(err), 'error');
+  }
+  state.uploading = '';
+  renderEditor();
+}
+
+async function removeDesktopFile(id: string): Promise<void> {
+  const target = findDesktopNode(id);
+  if (!target) return;
+  const msg =
+    target.kind === 'folder'
+      ? `删除文件夹「${target.name}」及其里面的所有文件？`
+      : `删除桌面文件「${target.name}」？`;
+  if (!window.confirm(msg)) return;
+  try {
+    await api.deleteDesktopFile(id);
+    if (state.draft?.kind === 'desktop' && state.draft.id === id) state.draft = null;
+    if (state.currentFolderId === id) state.currentFolderId = target.parentId || null;
+    await refresh();
+    showMessage('已删除', 'ok');
+  } catch (err) {
+    if (handleAuthError(err)) return;
+    showMessage(errText(err), 'error');
+  }
+}
+
+async function toggleDesktopPublished(id: string): Promise<void> {
+  const target = findDesktopNode(id);
+  if (!target) return;
+  try {
+    await api.updateDesktopFile(id, { ...target, published: !target.published });
+    await refresh();
+  } catch (err) {
+    if (handleAuthError(err)) return;
+    showMessage(errText(err), 'error');
+  }
+}
+
+async function moveDesktopFile(id: string, delta: number): Promise<void> {
+  const siblings = currentDesktopItems().map((x) => x.id);
+  const from = siblings.indexOf(id);
+  const to = from + delta;
+  if (from < 0 || to < 0 || to >= siblings.length) return;
+  siblings.splice(to, 0, siblings.splice(from, 1)[0]);
+  const siblingSet = new Set(siblings);
+  const fullOrder = [...siblings, ...state.desktopFiles.filter((x) => !siblingSet.has(x.id)).map((x) => x.id)];
+  try {
+    await api.reorder('desktopFiles', fullOrder);
+    await refresh();
+  } catch (err) {
+    if (handleAuthError(err)) return;
+    showMessage(errText(err), 'error');
+  }
+}
+
+async function moveDesktopItemToFolder(itemId: string, targetFolderId: string | null): Promise<void> {
+  const item = findDesktopNode(itemId);
+  if (!item) return;
+  if ((item.parentId || null) === targetFolderId) return;
+  if (targetFolderId && isDescendantDesktopFolder(targetFolderId, item.id)) {
+    showMessage('不能把文件夹拖进它自己或子文件夹里', 'error');
+    return;
+  }
+  try {
+    await api.updateDesktopFile(item.id, { ...item, parentId: targetFolderId });
+    if (state.draft?.kind === 'desktop' && state.draft.id === item.id) {
+      state.draft.data.parentId = targetFolderId;
+    }
+    await refresh();
+    const targetName = targetFolderId ? findDesktopNode(targetFolderId)?.name ?? '文件夹' : '桌面根目录';
+    showMessage(`已将「${item.name}」移入「${targetName}」`, 'ok');
+  } catch (err) {
+    if (handleAuthError(err)) return;
+    showMessage(errText(err), 'error');
+  }
+}
+
+async function reorderDesktopSibling(draggedId: string, targetId: string): Promise<void> {
+  if (draggedId === targetId) return;
+  const siblings = currentDesktopItems().map((x) => x.id);
+  const from = siblings.indexOf(draggedId);
+  const to = siblings.indexOf(targetId);
+  if (from < 0 || to < 0) return;
+  siblings.splice(to, 0, siblings.splice(from, 1)[0]);
+  const siblingSet = new Set(siblings);
+  const fullOrder = [...siblings, ...state.desktopFiles.filter((x) => !siblingSet.has(x.id)).map((x) => x.id)];
+  try {
+    await api.reorder('desktopFiles', fullOrder);
+    await refresh();
+    showMessage('已调整顺序', 'ok');
   } catch (err) {
     if (handleAuthError(err)) return;
     showMessage(errText(err), 'error');
@@ -627,7 +1605,6 @@ async function uploadResume(file: File): Promise<void> {
   await refresh();
 }
 
-/** 删掉后台传的简历 PDF，前台退回内置那份文字排版 */
 async function removeResume(): Promise<void> {
   const ok = window.confirm('删掉这份简历 PDF？前台档案袋会退回内置那份文字排版。');
   if (!ok) return;
@@ -642,7 +1619,8 @@ async function removeResume(): Promise<void> {
   }
 }
 
-async function remove(kind: Kind, id: string): Promise<void> {  const target = findItem(kind, id);
+async function remove(kind: Kind, id: string): Promise<void> {
+  const target = findItem(kind, id);
   if (!target) return;
   const ok = window.confirm(`删除「${target.title}」？它上传的封面和文件会一起清掉。`);
   if (!ok) return;
@@ -687,11 +1665,27 @@ async function move(kind: Kind, id: string, delta: number): Promise<void> {
   }
 }
 
+async function uploadProfileAvatar(file: File): Promise<void> {
+  state.uploading = `正在上传个人照片 ${file.name}…`;
+  render();
+  try {
+    const url = await api.upload('cover', file, file.name);
+    state.profile.avatarUrl = url;
+    showMessage('个人照片已上传，点击底部「保存关于与经历」后生效', 'ok');
+  } catch (err) {
+    if (handleAuthError(err)) return;
+    showMessage(errText(err), 'error');
+  } finally {
+    state.uploading = '';
+    render();
+  }
+}
+
 async function handleFiles(kind: UploadKind, files: FileList): Promise<void> {
   const d = state.draft;
-  if (!d || d.kind === 'password' || kind === 'pdf') return;
+  if (!d || d.kind === 'desktop' || kind === 'pdf' || kind === 'desktop') return;
   for (const file of Array.from(files)) {
-    if (kind === 'page' && d.kind === 'floppy' && d.data.pages.length >= CATALOG_LIMITS.pages) {
+    if (kind === 'page' && d.kind === 'floppy' && d.data.gallery.length >= CATALOG_LIMITS.pages) {
       showMessage(`一个项目最多 ${CATALOG_LIMITS.pages} 张图片`, 'error');
       break;
     }
@@ -700,11 +1694,12 @@ async function handleFiles(kind: UploadKind, files: FileList): Promise<void> {
     try {
       const blob = kind === 'audio' ? file : await prepareImage(file, kind === 'cover' ? 1400 : 2400);
       const url = await api.upload(kind, blob, file.name);
-      // 上传期间如果已经切去编辑别的条目，就别把文件挂到旧草稿上
       if (state.draft !== d) return;
       if (kind === 'cover') d.data.coverUrl = url;
       else if (kind === 'audio' && d.kind === 'tape') d.data.audioUrl = url;
-      else if (kind === 'page' && d.kind === 'floppy') d.data.pages.push(url);
+      else if (kind === 'page' && d.kind === 'floppy') {
+        d.data.gallery.push({ image: url, title: '', caption: '' });
+      }
     } catch (err) {
       if (handleAuthError(err)) return;
       showMessage(errText(err), 'error');
@@ -718,9 +1713,9 @@ function movePage(index: number, delta: number): void {
   const d = state.draft;
   if (!d || d.kind !== 'floppy') return;
   const to = index + delta;
-  const pages = d.data.pages;
-  if (to < 0 || to >= pages.length) return;
-  pages.splice(to, 0, pages.splice(index, 1)[0]);
+  const gallery = d.data.gallery;
+  if (to < 0 || to >= gallery.length) return;
+  gallery.splice(to, 0, gallery.splice(index, 1)[0]);
   renderEditor();
 }
 
@@ -733,15 +1728,51 @@ root.addEventListener('click', (e) => {
   const kind = btn.dataset.kind as Kind | undefined;
   const id = btn.dataset.id ?? '';
 
-  if (act === 'logout') {
+  if (act === 'tab') {
+    const nextTab = btn.dataset.tab as Tab;
+    if (nextTab && nextTab !== state.tab) {
+      if (state.tab === 'ambient' && state.ambientPreviewing) {
+        state.ambientPreviewing = false;
+        syncAmbientPreviewAudio();
+      }
+      state.tab = nextTab;
+      state.draft = null;
+      render();
+    }
+  } else if (act === 'logout') {
+    state.ambientPreviewing = false;
+    syncAmbientPreviewAudio();
     void api.logout().finally(() => {
       state.authed = false;
       state.draft = null;
       render();
     });
-  } else if (act === 'password') {
-    state.draft = { kind: 'password' };
-    renderEditor();
+  } else if (act === 'ambient-preview-toggle') {
+    state.ambientPreviewing = !state.ambientPreviewing;
+    syncAmbientPreviewAudio();
+    render();
+  } else if (act === 'ambient-save-all') {
+    void saveAllAmbientTracks();
+  } else if (act === 'ambient-del') {
+    void removeAmbientTrack(id);
+  } else if (act === 'df-new-folder') {
+    startDesktopDraft('folder', null);
+  } else if (act === 'df-new-text') {
+    startDesktopDraft('text', null);
+  } else if (act === 'df-open' || act === 'df-goto') {
+    state.currentFolderId = id || null;
+    if (state.draft?.kind === 'desktop' && !state.draft.id) state.draft = null;
+    render();
+  } else if (act === 'df-edit') {
+    startDesktopDraft('folder', id);
+  } else if (act === 'df-delete') {
+    void removeDesktopFile(id);
+  } else if (act === 'df-toggle') {
+    void toggleDesktopPublished(id);
+  } else if (act === 'df-up') {
+    void moveDesktopFile(id, -1);
+  } else if (act === 'df-down') {
+    void moveDesktopFile(id, 1);
   } else if (act === 'new' && kind) {
     startEdit(kind, null);
   } else if (act === 'edit' && kind) {
@@ -760,7 +1791,7 @@ root.addEventListener('click', (e) => {
   } else if (act === 'down' && kind) {
     void move(kind, id, 1);
   } else if (act === 'clear-cover') {
-    if (state.draft && state.draft.kind !== 'password') {
+    if (state.draft && state.draft.kind !== 'desktop') {
       state.draft.data.coverUrl = null;
       renderEditor();
     }
@@ -770,32 +1801,260 @@ root.addEventListener('click', (e) => {
     movePage(Number(btn.dataset.index), 1);
   } else if (act === 'page-del') {
     if (state.draft?.kind === 'floppy') {
-      state.draft.data.pages.splice(Number(btn.dataset.index), 1);
+      state.draft.data.gallery.splice(Number(btn.dataset.index), 1);
       renderEditor();
+    }
+  } else if (act === 'metric-add' && state.draft?.kind === 'floppy') {
+    state.draft.data.metrics.push({ value: '', label: '' });
+    renderEditor();
+  } else if (act === 'metric-del' && state.draft?.kind === 'floppy') {
+    state.draft.data.metrics.splice(Number(btn.dataset.index), 1);
+    renderEditor();
+  } else if (act === 'challenge-add' && state.draft?.kind === 'floppy') {
+    state.draft.data.challenges.push({ title: '', problem: '', solution: '' });
+    renderEditor();
+  } else if (act === 'challenge-del' && state.draft?.kind === 'floppy') {
+    state.draft.data.challenges.splice(Number(btn.dataset.index), 1);
+    renderEditor();
+  } else if (act === 'prof-link-add') {
+    state.profile.links.push({ label: '', url: '' });
+    render();
+  } else if (act === 'prof-link-del') {
+    state.profile.links.splice(Number(btn.dataset.index), 1);
+    render();
+  } else if (act === 'prof-avatar-clear') {
+    state.profile.avatarUrl = null;
+    render();
+  } else if (act === 'prof-job-add') {
+    state.profile.jobs.unshift({ company: '', role: '', period: '', bullets: [] });
+    render();
+  } else if (act === 'prof-job-del') {
+    state.profile.jobs.splice(Number(btn.dataset.index), 1);
+    render();
+  } else if (act === 'prof-job-up' || act === 'prof-job-down') {
+    const idx = Number(btn.dataset.index);
+    const to = idx + (act === 'prof-job-up' ? -1 : 1);
+    if (to >= 0 && to < state.profile.jobs.length) {
+      state.profile.jobs.splice(to, 0, state.profile.jobs.splice(idx, 1)[0]);
+      render();
     }
   }
 });
 
 root.addEventListener('input', (e) => {
   const el = e.target as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+
+  // 背景音乐多轨实时音量/名称/开关绑定（拖动滑块时实时调节试听音量，不整页重绘）
+  const ambVolId = el.dataset.ambientVol;
+  if (ambVolId && el instanceof HTMLInputElement) {
+    const track = state.ambientTracks.find((t) => t.id === ambVolId);
+    if (track) {
+      const pct = Math.max(0, Math.min(100, Number(el.value) || 0));
+      track.volume = Math.round(pct) / 100;
+      state.ambientDirtyIds.add(track.id);
+      const label = root.querySelector<HTMLElement>(`[data-ambient-vol-label="${ambVolId}"]`);
+      if (label) label.textContent = `${Math.round(pct)}%`;
+      const liveAudio = ambientAudioMap.get(ambVolId);
+      if (liveAudio) liveAudio.volume = track.volume;
+      const saveBtn = root.querySelector<HTMLButtonElement>('[data-act="ambient-save-all"]');
+      if (saveBtn) {
+        saveBtn.disabled = false;
+        saveBtn.classList.add('primary');
+        saveBtn.textContent = `保存混音设置 (${state.ambientDirtyIds.size})`;
+      }
+    }
+    return;
+  }
+  const ambTitleId = el.dataset.ambientTitle;
+  if (ambTitleId) {
+    const track = state.ambientTracks.find((t) => t.id === ambTitleId);
+    if (track) {
+      track.title = el.value;
+      state.ambientDirtyIds.add(track.id);
+      const saveBtn = root.querySelector<HTMLButtonElement>('[data-act="ambient-save-all"]');
+      if (saveBtn) {
+        saveBtn.disabled = false;
+        saveBtn.classList.add('primary');
+        saveBtn.textContent = `保存混音设置 (${state.ambientDirtyIds.size})`;
+      }
+    }
+    return;
+  }
+  const ambEnabledId = el.dataset.ambientEnabled;
+  if (ambEnabledId && el instanceof HTMLInputElement) {
+    const track = state.ambientTracks.find((t) => t.id === ambEnabledId);
+    if (track) {
+      track.enabled = el.checked;
+      state.ambientDirtyIds.add(track.id);
+      syncAmbientPreviewAudio();
+      render();
+    }
+    return;
+  }
+
+  // 个人与经历表单输入绑定
+  const profKey = el.dataset.prof;
+  if (profKey) {
+    if (profKey === 'skills') {
+      state.profile.skills = el.value.split(/[,，、\n]+/).map((s) => s.trim()).filter(Boolean);
+    } else {
+      (state.profile as unknown as Record<string, string>)[profKey] = el.value;
+    }
+    return;
+  }
+  const profLink = el.dataset.profLink as 'label' | 'url' | undefined;
+  if (profLink) {
+    const item = state.profile.links[Number(el.dataset.index)];
+    if (item) item[profLink] = el.value;
+    return;
+  }
+  const profJob = el.dataset.profJob as 'company' | 'role' | 'period' | 'bullets' | undefined;
+  if (profJob) {
+    const job = state.profile.jobs[Number(el.dataset.index)];
+    if (job) {
+      if (profJob === 'bullets') job.bullets = el.value.split('\n').map((s) => s.trim()).filter(Boolean);
+      else job[profJob] = el.value;
+    }
+    return;
+  }
+
   const d = state.draft;
-  if (!d || d.kind === 'password') return;
+  if (!d) return;
+
+  if (d.kind === 'floppy') {
+    const gKey = el.dataset.gallery as 'title' | 'caption' | undefined;
+    if (gKey) {
+      const g = d.data.gallery[Number(el.dataset.index)];
+      if (g) g[gKey] = el.value;
+      return;
+    }
+    const mKey = el.dataset.metric as 'value' | 'label' | undefined;
+    if (mKey) {
+      const m = d.data.metrics[Number(el.dataset.index)];
+      if (m) m[mKey] = el.value;
+      return;
+    }
+    const cKey = el.dataset.challenge as 'title' | 'problem' | 'solution' | undefined;
+    if (cKey) {
+      const c = d.data.challenges[Number(el.dataset.index)];
+      if (c) c[cKey] = el.value;
+      return;
+    }
+  }
 
   const field = el.dataset.field;
   if (!field) return;
   const data = d.data as unknown as Record<string, unknown>;
-  data[field] = el instanceof HTMLInputElement && el.type === 'checkbox' ? el.checked : el.value;
+  if (el instanceof HTMLInputElement && el.type === 'checkbox') {
+    data[field] = el.checked;
+  } else if (field === 'parentId') {
+    data[field] = el.value || null;
+  } else {
+    data[field] = el.value;
+  }
   drawPreview();
 });
 
 root.addEventListener('change', (e) => {
   const el = e.target as HTMLInputElement;
-  const kind = el.dataset.upload as UploadKind | undefined;
-  if (kind && el.files && el.files.length > 0) {
-    if (kind === 'pdf') void uploadResume(el.files[0]);
-    else void handleFiles(kind, el.files);
+  const uploadType = el.dataset.upload;
+  if (uploadType && el.files && el.files.length > 0) {
+    if (uploadType === 'pdf') void uploadResume(el.files[0]);
+    else if (uploadType === 'profile-avatar') void uploadProfileAvatar(el.files[0]);
+    else if (uploadType === 'ambient') void uploadAmbientTracks(Array.from(el.files));
+    else if (uploadType === 'desktop') void uploadDesktopFiles(Array.from(el.files));
+    else if (uploadType === 'desktop-replace') void replaceDesktopDraftFile(el.files[0]);
+    else void handleFiles(uploadType as UploadKind, el.files);
     el.value = '';
   }
+});
+
+let draggedDfId: string | null = null;
+
+function clearDropHighlights(): void {
+  root.querySelectorAll('.is-drop-target').forEach((el) => el.classList.remove('is-drop-target'));
+}
+
+root.addEventListener('dragstart', (e) => {
+  const row = (e.target as HTMLElement).closest<HTMLElement>('[data-df-id]');
+  if (!row) return;
+  draggedDfId = row.dataset.dfId ?? null;
+  if (!draggedDfId) return;
+  row.classList.add('is-dragging');
+  e.dataTransfer?.setData('application/x-desk-df-id', draggedDfId);
+  if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+});
+
+root.addEventListener('dragend', () => {
+  draggedDfId = null;
+  root.querySelectorAll('.is-dragging').forEach((el) => el.classList.remove('is-dragging'));
+  clearDropHighlights();
+});
+
+root.addEventListener('dragover', (e) => {
+  if (draggedDfId) {
+    const crumb = (e.target as HTMLElement).closest<HTMLElement>('[data-drop-folder]');
+    if (crumb) {
+      const targetFolderId = crumb.dataset.dropFolder || null;
+      if (targetFolderId !== state.currentFolderId && !isDescendantDesktopFolder(targetFolderId ?? '', draggedDfId)) {
+        e.preventDefault();
+        clearDropHighlights();
+        crumb.classList.add('is-drop-target');
+      }
+      return;
+    }
+    const row = (e.target as HTMLElement).closest<HTMLElement>('[data-df-id]');
+    if (row && row.dataset.dfId && row.dataset.dfId !== draggedDfId) {
+      e.preventDefault();
+      clearDropHighlights();
+      row.classList.add('is-drop-target');
+      return;
+    }
+  }
+
+  const zone = (e.target as HTMLElement).closest<HTMLElement>('[data-dropzone="desktop"]');
+  if (!zone) return;
+  e.preventDefault();
+  zone.classList.add('is-dragover');
+});
+
+root.addEventListener('dragleave', (e) => {
+  const target = (e.target as HTMLElement).closest<HTMLElement>('[data-df-id], [data-drop-folder]');
+  if (target) target.classList.remove('is-drop-target');
+  const zone = (e.target as HTMLElement).closest<HTMLElement>('[data-dropzone="desktop"]');
+  if (zone) zone.classList.remove('is-dragover');
+});
+
+root.addEventListener('drop', (e) => {
+  clearDropHighlights();
+  const itemId = draggedDfId || e.dataTransfer?.getData('application/x-desk-df-id') || '';
+  if (itemId) {
+    const crumb = (e.target as HTMLElement).closest<HTMLElement>('[data-drop-folder]');
+    if (crumb) {
+      e.preventDefault();
+      draggedDfId = null;
+      void moveDesktopItemToFolder(itemId, crumb.dataset.dropFolder || null);
+      return;
+    }
+    const row = (e.target as HTMLElement).closest<HTMLElement>('[data-df-id]');
+    if (row && row.dataset.dfId && row.dataset.dfId !== itemId) {
+      e.preventDefault();
+      draggedDfId = null;
+      if (row.dataset.dfKind === 'folder') {
+        void moveDesktopItemToFolder(itemId, row.dataset.dfId);
+      } else {
+        void reorderDesktopSibling(itemId, row.dataset.dfId);
+      }
+      return;
+    }
+  }
+
+  const zone = (e.target as HTMLElement).closest<HTMLElement>('[data-dropzone="desktop"]');
+  if (!zone) return;
+  e.preventDefault();
+  zone.classList.remove('is-dragover');
+  const files = Array.from(e.dataTransfer?.files ?? []);
+  if (files.length > 0) void uploadDesktopFiles(files);
 });
 
 root.addEventListener('submit', (e) => {
@@ -825,12 +2084,23 @@ root.addEventListener('submit', (e) => {
     void api
       .changePassword(current, next)
       .then(() => {
-        state.draft = null;
-        renderEditor();
+        form.reset();
         showMessage('密码已改', 'ok');
       })
       .catch((err: unknown) => showMessage(errText(err), 'error'));
-  } else if (name === 'tape' || name === 'floppy') {
+  } else if (name === 'profile') {
+    void api
+      .saveProfile(state.profile)
+      .then(({ profile }) => {
+        state.profile = profile;
+        render();
+        showMessage('关于与工作经历已保存，刷新前台即可生效', 'ok');
+      })
+      .catch((err: unknown) => {
+        if (handleAuthError(err)) return;
+        showMessage(errText(err), 'error');
+      });
+  } else if (name === 'tape' || name === 'floppy' || name === 'desktop') {
     void save();
   }
 });

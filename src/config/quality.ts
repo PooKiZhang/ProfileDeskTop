@@ -21,7 +21,7 @@ export interface QualitySettings {
 
 const HIGH: QualitySettings = {
   tier: 'high',
-  // 保持 2：Retina 上降到 1.5 屏幕里的字会明显发虚，这笔不省
+  // 已改按需渲染（静止 0 FPS），恢复 2× Retina 清晰度让麦金塔屏内文字锐利清晰
   pixelRatioCap: 2,
   antialias: true,
   shadows: true,
@@ -32,7 +32,7 @@ const HIGH: QualitySettings = {
 
 const MEDIUM: QualitySettings = {
   tier: 'medium',
-  pixelRatioCap: 1.5,
+  pixelRatioCap: 1.25,
   antialias: true,
   shadows: true,
   bloom: false,

@@ -1,8 +1,8 @@
 import './style.css';
 import { DeskExperience } from './scene/DeskExperience';
 import { ProjectReader } from './ui/ProjectReader';
+import { SiteShell } from './ui/SiteShell';
 import { detectQuality, hasWebGL, LITE_PAGE_URL } from './config/quality';
-import { mountCalculatorFab } from './ui/CalculatorWidget';
 import { loadCatalog, getResumePdf } from './config/catalog';
 
 // 没有 WebGL（老设备、内嵌浏览器、禁用了硬件加速）时，直接走纯 HTML 简版页，
@@ -24,15 +24,55 @@ async function boot(): Promise<void> {
 
 const quality = detectQuality();
 
+const appRoot = document.getElementById('app') as HTMLDivElement;
 const canvas = document.getElementById('scene-canvas') as HTMLCanvasElement;
 const loadingOverlay = document.getElementById('loading-overlay') as HTMLDivElement;
 const loadingStatus = document.getElementById('loading-status') as HTMLParagraphElement;
 const loadingBar = document.getElementById('loading-bar') as HTMLDivElement;
+const loadingPct = document.getElementById('loading-pct') as HTMLSpanElement;
+const loadingMode = document.getElementById('loading-mode') as HTMLSpanElement;
+const loadingEnterPrompt = document.getElementById('loading-enter-prompt') as HTMLDivElement;
+const loadingSoundBox = document.getElementById('loading-sound-box') as HTMLDivElement;
+
+let loadingReady = false;
+let loadingEntered = false;
+let loadingSoundOn = true;
+
+loadingSoundBox.querySelectorAll<HTMLButtonElement>('[data-load-sound]').forEach((btn) => {
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    loadingSoundOn = btn.dataset.loadSound === 'on';
+    loadingSoundBox.querySelectorAll<HTMLButtonElement>('[data-load-sound]').forEach((b) => {
+      const active = (b.dataset.loadSound === 'on') === loadingSoundOn;
+      b.classList.toggle('is-active', active);
+      b.setAttribute('aria-checked', String(active));
+    });
+  });
+});
+
+function enterFromLoadingOverlay(): void {
+  if (!loadingReady || loadingEntered) return;
+  loadingEntered = true;
+  loadingOverlay.classList.add('is-hidden');
+  if (loadingSoundOn) {
+    deskRef?.setSoundOn(true);
+  }
+}
+
+loadingOverlay.addEventListener('click', () => {
+  enterFromLoadingOverlay();
+});
+
+window.addEventListener('keydown', (e) => {
+  if (loadingReady && !loadingEntered && (e.key === 'Enter' || e.key === ' ')) {
+    e.preventDefault();
+    enterFromLoadingOverlay();
+  }
+});
 const hoverTooltip = document.getElementById('hover-tooltip') as HTMLDivElement;
 const onboardingHint = document.getElementById('onboarding-hint') as HTMLDivElement;
 const dismissHintBtn = document.getElementById('dismiss-hint') as HTMLButtonElement;
 const returnDeskBtn = document.getElementById('return-desk-btn') as HTMLButtonElement;
-const windowHint = document.getElementById('window-hint') as HTMLDivElement;
 const resumeHint = document.getElementById('resume-hint') as HTMLDivElement;
 const deckHud = document.getElementById('deck-hud') as HTMLDivElement;
 const deckHudState = document.getElementById('deck-hud-state') as HTMLSpanElement;
@@ -40,6 +80,8 @@ const deckHudTape = document.getElementById('deck-hud-tape') as HTMLSpanElement;
 const deckHudVol = document.getElementById('deck-hud-vol') as HTMLSpanElement;
 const soundToggleBtn = document.getElementById('sound-toggle') as HTMLButtonElement;
 const soundToggleLabel = document.getElementById('sound-toggle-label') as HTMLSpanElement;
+
+onboardingHint.hidden = true;
 
 /** 场景实例。档案袋是 GLB 加载完才建的，所以「能不能翻页」得等进来再问它 */
 let deskRef: DeskExperience | null = null;
@@ -57,18 +99,70 @@ const reader = new ProjectReader({
   },
 });
 
+const siteShell = new SiteShell(appRoot, {
+  onFocusSection(sec, animate = true) {
+    deskRef?.focusSiteSection(sec, animate);
+  },
+  onLayoutChange(mode, animate = true) {
+    deskRef?.setDrawerLayout(mode, animate);
+  },
+  onPreviewFloppy(projectId) {
+    deskRef?.previewFloppy(projectId);
+  },
+  onInsertProjectIn3D(projectId) {
+    deskRef?.selectProjectTape(projectId);
+  },
+  onOpenResumeIn3D() {
+    deskRef?.focusResume();
+  },
+  onPlayTape(index) {
+    deskRef?.playTapeByIndex(index);
+  },
+  onToggleTapePlay() {
+    deskRef?.deckTogglePlay();
+  },
+  onToggleSound() {
+    if (!deskRef) return;
+    deskRef.setSoundOn(!deskRef.isSoundOn());
+  },
+  onToggleHelpHint() {
+    onboardingHint.hidden = !onboardingHint.hidden;
+  },
+  onReturnDeskCamera() {
+    if (deskRef && deskRef.getCameraMode() !== 'desk') {
+      deskRef.returnToDesk();
+    }
+  },
+  onZoomImage(src, caption) {
+    reader.openLightbox(src, caption);
+  },
+});
+
 const experience = new DeskExperience(canvas, {
   onLoadProgress(ratio, message) {
-    loadingBar.style.width = `${Math.round(ratio * 100)}%`;
+    const pct = Math.max(4, Math.min(100, Math.round(ratio * 100)));
+    loadingBar.style.width = `${pct}%`;
+    loadingPct.textContent = `${pct}%`;
     loadingStatus.textContent = message;
   },
   onReady() {
-    setTimeout(() => {
-      loadingOverlay.classList.add('is-hidden');
-      reader.openProjectFromHash();
-    }, 220);
+    experience.resize();
+    const openedHash = siteShell.syncFromHash();
+    if (!openedHash) {
+      experience.setDrawerLayout('drawer', false);
+      experience.focusSiteSection('hero', false);
+    }
+    loadingReady = true;
+    loadingBar.style.width = '100%';
+    loadingPct.textContent = '100%';
+    loadingMode.textContent = '▶ READY';
+    loadingStatus.hidden = true;
+    loadingEnterPrompt.hidden = false;
+    loadingSoundBox.hidden = false;
+    loadingOverlay.classList.add('is-ready');
   },
   onHoverChange(meta, x, y) {
+    siteShell.setHoverLabel(meta ? meta.label : null, x, y);
     if (!meta) {
       hoverTooltip.hidden = true;
       return;
@@ -79,10 +173,9 @@ const experience = new DeskExperience(canvas, {
     hoverTooltip.hidden = false;
   },
   onModeChange(mode) {
-    const isCloseView =
-      mode === 'window' || mode === 'monitor' || mode === 'calculator' || mode === 'deck' || mode === 'resume';
-    returnDeskBtn.hidden = !isCloseView;
-    windowHint.hidden = mode !== 'window';
+    siteShell.notifyCameraMode(mode);
+    // 左下角 #desk-back-bar 统一承接所有 3D 模式的返回与状态提示，不再显示重复的底部居中按钮
+    returnDeskBtn.hidden = true;
     resumeHint.hidden = mode !== 'resume';
     if (mode === 'resume') {
       resumeHint.textContent =
@@ -100,10 +193,11 @@ const experience = new DeskExperience(canvas, {
     deckHudVol.textContent = state.muted
       ? '已静音'
       : `音量 ${Math.round(state.volume * 100)}%`;
-    // 右下角的声音开关跟着磁带机走：在放且没静音 = 开
-    const soundOn = state.transport === 'play' && !state.muted;
+    // 声音开关同步背景音乐与磁带机状态
+    const soundOn = deskRef ? deskRef.isSoundOn() : state.transport === 'play' && !state.muted;
     soundToggleBtn.setAttribute('aria-pressed', String(soundOn));
     soundToggleLabel.textContent = soundOn ? '音乐 开' : '音乐 关';
+    siteShell.updateTapeState(state, soundOn);
   },
   onProjectLoaded(project) {
     reader.setActiveProject(project);
@@ -112,25 +206,58 @@ const experience = new DeskExperience(canvas, {
     reader.setActiveProject(null);
   },
   onExpandProject(project) {
-    reader.openExpanded(project);
+    siteShell.openCaseStudy(project.id);
   },
   onZoomImage(src, caption) {
     reader.openLightbox(src, caption);
+  },
+  onBackCursorChange(visible, x, y) {
+    siteShell.setBackCursor(visible, x, y);
   },
 }, quality, resumePages);
 
 deskRef = experience;
 
-// 手机端：桌面上那台计算器在画面里太小，给一个悬浮入口把同一个计算器叫到眼前
-const calculatorWidget = mountCalculatorFab(document.body);
+// 隐藏 IME 桥接框：在 3D 麦金塔屏内新建文本或重命名时，支持中文拼音等输入法完整录入（例如输入“你好”）
+const crtImeBridge = document.createElement('textarea');
+crtImeBridge.id = 'crt-ime-bridge';
+crtImeBridge.setAttribute('aria-hidden', 'true');
+crtImeBridge.style.cssText =
+  'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;border:0;padding:0;';
+document.body.appendChild(crtImeBridge);
+
+let imeComposing = false;
+crtImeBridge.addEventListener('compositionstart', () => {
+  imeComposing = true;
+});
+crtImeBridge.addEventListener('compositionend', () => {
+  imeComposing = false;
+  const text = crtImeBridge.value;
+  crtImeBridge.value = '';
+  if (text) experience.insertCrtText(text);
+});
+crtImeBridge.addEventListener('input', () => {
+  if (imeComposing) return;
+  const text = crtImeBridge.value;
+  crtImeBridge.value = '';
+  if (text) experience.insertCrtText(text);
+});
+
+canvas.addEventListener('pointerup', () => {
+  if (experience.wantsCrtTextInput()) {
+    window.setTimeout(() => crtImeBridge.focus({ preventScroll: true }), 0);
+  } else if (document.activeElement === crtImeBridge) {
+    crtImeBridge.blur();
+  }
+});
 
 window.addEventListener('keydown', (e) => {
-  // 计算器开着时键盘归它用，别再触发「返回桌面」
-  if (calculatorWidget.isOpen()) return;
-
   if (e.key === 'Escape') {
+    if (experience.wantsCrtTextInput() && experience.handleCrtKeyDown(e)) return;
     if (reader.handleEscape()) return;
+    if (siteShell.handleEscape()) return;
     if (experience.getCameraMode() !== 'desk') {
+      crtImeBridge.blur();
       experience.returnToDesk();
     }
     return;
@@ -158,6 +285,12 @@ window.addEventListener('keydown', (e) => {
   }
 
   if (experience.getCameraMode() === 'monitor' && !reader.hasOpenModal()) {
+    if (imeComposing || e.isComposing || e.key === 'Process') return;
+    if (document.activeElement === crtImeBridge && e.key.length === 1 && !e.metaKey && !e.ctrlKey) {
+      // 常规字符交由 crtImeBridge 的 input/composition 事件处理，避免与英文输入重复或拦截中文输入法
+      return;
+    }
+    if (experience.handleCrtKeyDown(e)) return;
     if (e.key === 'ArrowLeft') {
       experience.stepCrtPage(-1);
     } else if (e.key === 'ArrowRight') {
@@ -175,7 +308,7 @@ window.addEventListener('keydown', (e) => {
 // 手机上软盘不在画面里，把首屏提示换成触摸场景下真正可用的引导
 if (window.innerWidth < 900) {
   const hintText = onboardingHint.querySelector('span');
-  if (hintText) hintText.textContent = '轻点画面里的物件：电脑看作品、台灯开关、窗户看夜景';
+  if (hintText) hintText.textContent = '轻点画面里的物件：电脑看作品、台灯开关、磁带放音乐';
 }
 
 dismissHintBtn.addEventListener('click', () => {

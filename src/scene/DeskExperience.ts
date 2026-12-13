@@ -10,37 +10,37 @@ import { BokehPass } from 'three/examples/jsm/postprocessing/BokehPass.js';
 import { DECK_BUTTON_META, INTERACTIVE_META, type InteractiveTargetMeta } from '../config/siteConfig';
 import { detectQuality, type QualitySettings } from '../config/quality';
 import { type ProjectItem } from '../config/projects';
-import { getTapes } from '../config/catalog';
+import { getAmbientTracks, getTapes } from '../config/catalog';
 import { CameraRig, type CameraMode } from './CameraRig';
 import { WindowView } from './WindowView';
 import { LightingController } from './LightingController';
 import { FloppyDeckController, type FloppyPhase } from './FloppyDeckController';
 import { CrtDisplayRenderer } from './CrtDisplayRenderer';
 import { addDeskBooks, addPenHolder, narrowDeskRight, type PenHolder } from './DeskDecor';
-import { buildMacClassic, type MacClassicParts } from './MacClassicModel';
+import { buildMacClassic, mountMacClassicFromGltf, type MacClassicParts } from './MacClassicModel';
 import { KeycapRig } from './KeycapRig';
 import { addRetroMouse, type RetroMouse } from './RetroMouse';
 import { addCassettePlayer, type CassettePlayer, type DeckPick } from './CassettePlayer';
 import { addCassetteRack, type CassetteRack } from './CassetteRack';
 import { TapeAudio, type DeckKey, type TapeState } from '../audio/TapeAudio';
+import { AmbientAudio } from '../audio/AmbientAudio';
 import { Calculator } from './Calculator';
 import { addResumeFolder, RESUME_SHEET, type ResumeFolder } from './ResumeFolder';
+import { addWallClock, type WallClockHandle } from './WallClock';
+import { replaceDeskLamp, type DeskLampHandle } from './DeskLamp';
 
 /** 泛光强度（远离屏幕时）：只给灯泡、烛火、LED 这些高光点加一点光晕 */
 const BLOOM_STRENGTH = 0.22;
 /**
- * 泛光用画面 0.6 倍的分辨率算：它本来就是全屏模糊，降分辨率后肉眼几乎看不出，
- * 但采样量少 64%，这是整页最贵的一笔开销。
+ * 泛光用画面 0.4 倍的分辨率算：采样量再降 55%，显著减少笔记本 GPU 发热与风扇转速。
  */
-const BLOOM_RESOLUTION_SCALE = 0.6;
-/** 空闲（没有交互、没走带、镜头静止）时降到 30 帧，省一半 GPU */
-const IDLE_FRAME_INTERVAL = 1000 / 30;
+const BLOOM_RESOLUTION_SCALE = 0.4;
+/** 鼠标/键盘静止多久进入按需休眠（450ms 后停止无效重绘，GPU 占用降至 ~0%） */
+const IDLE_AFTER_MS = 450;
 
 /** 桌面全景的曝光 / 磁带机特写时收暗一档 */
 const BASE_EXPOSURE = 1.02;
 const DECK_EXPOSURE = 0.85;
-/** 鼠标/键盘静止多久算「空闲」 */
-const IDLE_AFTER_MS = 1500;
 /** 右下角「开启音乐」时，机器里没磁带就装磁带盒里的这一盘（从 0 数第 3 盘 = LO-FI） */
 const SOUND_ON_TAPE = 2;
 
@@ -56,6 +56,8 @@ export interface DeskCallbacks {
   onProjectEjected?: () => void;
   onExpandProject?: (project: ProjectItem) => void;
   onZoomImage?: (src: string, caption: string) => void;
+  /** 第二阶段（软盘盒特写）下，鼠标移到其他区域时跟随光标显示「返回 / Back」像素标签 */
+  onBackCursorChange?: (visible: boolean, clientX: number, clientY: number) => void;
   /** 磁带机的走带状态变了（播放 / 停止 / 倒带 / 快进 / 音量 / 换带） */
   onDeckStateChange?: (state: TapeState, title: string) => void;
 }
@@ -67,6 +69,8 @@ export class DeskExperience {
   private readonly bloomPass: UnrealBloomPass | null;
   private readonly quality: QualitySettings;
   private booksDecor: THREE.Group | null = null;
+  private wallClock: WallClockHandle | null = null;
+  private deskLamp: DeskLampHandle | null = null;
   private penHolder: PenHolder | null = null;
   private macClassic: MacClassicParts | null = null;
   private keycapRig: KeycapRig | null = null;
@@ -80,6 +84,7 @@ export class DeskExperience {
   private calcFillLight: THREE.PointLight | null = null;
   /** 磁带机的声音与走带状态 */
   private readonly tapeAudio: TapeAudio;
+  private readonly ambientAudio: AmbientAudio;
   private deckFocused = false;
   /** 磁带机特写时补的一盏柔和补光：桌面右后角偏暗，按键和旋钮要看得清 */
   private deckFillLight: THREE.PointLight | null = null;
@@ -106,7 +111,7 @@ export class DeskExperience {
   private interactiveObjects: THREE.Object3D[] = [];
   private crtDisplaySurface: THREE.Mesh | null = null;
   private crtPowerBtnMesh: THREE.Object3D | null = null;
-  private crtScreenMat: THREE.MeshStandardMaterial | null = null;
+  private crtScreenMat: THREE.MeshBasicMaterial | null = null;
   private crtPowerLedMat: THREE.MeshStandardMaterial | null = null;
 
   private hoveredMeta: InteractiveTargetMeta | null = null;
@@ -117,12 +122,13 @@ export class DeskExperience {
   private animId = 0;
   /** 最近一次真实输入（鼠标 / 键盘 / 滚轮）的时间，用来判断场景是不是「静止」了 */
   private lastActiveAt = 0;
-  private lastFrameAt = 0;
-  /** 还有几帧需要重算阴影（刚加载完、刚切换到某机位时补几帧） */
+  /** 还有几帧需要重绘 WebGL 画面（平时按需渲染，0 帧时彻底休眠省电） */
+  private renderFramesLeft = 4;
+  /** 还有几帧需要重算阴影（仅在光源开关或阴影实体移动时才触发，鼠标悬停/屏内滚动绝不重算） */
   private shadowFramesLeft = 0;
-  /** 屏幕特写里「往回滚」的累计量，攒够一截就退出特写回到桌面，避免手一抖就弹出去 */
-  private monitorExitAccum = 0;
-  private monitorExitAt = 0;
+  /** 桌面「往前滚」自动进入电脑特写的累计量，避免手一抖误触发 */
+  private monitorEnterAccum = 0;
+  private monitorEnterAt = 0;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -141,8 +147,10 @@ export class DeskExperience {
       antialias: quality.antialias,
       powerPreference: 'high-performance',
     });
+    const initW = canvas.clientWidth || window.innerWidth;
+    const initH = canvas.clientHeight || window.innerHeight;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, quality.pixelRatioCap));
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.setSize(initW, initH, false);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = BASE_EXPOSURE;
     this.renderer.shadowMap.enabled = quality.shadows;
@@ -161,9 +169,10 @@ export class DeskExperience {
     this.scene.environmentIntensity = 0.14;
     pmrem.dispose();
 
-    this.cameraRig = new CameraRig(window.innerWidth / window.innerHeight, (mode) => {
+    this.cameraRig = new CameraRig(initW / initH, (mode) => {
       this.callbacks.onModeChange?.(mode);
     });
+    this.cameraRig.setViewportSize(initW, initH);
 
     // 电影级后处理：克制的光学微泛光（仅作用于灯泡、烛火、LED 等高光点）+ ACES 色彩输出
     this.composer = new EffectComposer(this.renderer);
@@ -215,10 +224,14 @@ export class DeskExperience {
     this.resumeFillLight.visible = false;
     this.scene.add(this.resumeFillLight);
 
+    // 多轨背景音乐（环境音混音）：播放磁带时自动平滑压低音量
+    this.ambientAudio = new AmbientAudio(getAmbientTracks());
+
     // 磁带机：声音、走带位置都在这里；按键和旋钮只是它的"手"
     this.tapeAudio = new TapeAudio((state) => {
       this.cassettePlayer?.setTransport(state.transport);
       this.cassettePlayer?.setVolume(state.volume, state.muted);
+      this.ambientAudio.setDucked(state.transport === 'play' && !state.muted);
       this.callbacks.onDeckStateChange?.(state, this.tapeAudio.tapeTitle);
     });
     // 磁带机里有哪些磁带：就是磁带盒里那些（后台目录里的磁带；带 MP3 的走文件）
@@ -230,6 +243,7 @@ export class DeskExperience {
       onEjectTape: () => this.ejectProjectTape(),
       onZoomImage: (src, caption) => this.callbacks.onZoomImage?.(src, caption),
       onOpenExternal: (url) => window.open(url, '_blank', 'noopener'),
+      onNeedsRender: () => this.requestRender(2),
     });
 
     // ?debug 时把屏内渲染器挂到 window，方便本地验收（不影响线上）
@@ -258,11 +272,8 @@ export class DeskExperience {
       onLoaded: (project) => {
         this.crtDisplay.setState('loaded', project);
         this.callbacks.onProjectLoaded?.(project);
-        // 装带读取完成后自动推近大显示器，直接在 3D 显示器内浏览项目
-        if (this.powerOn) {
-          this.monitorExitAccum = 0;
-          this.cameraRig.goToMonitor();
-        }
+        // 插盘读取完成后保持当前机位不变（不返回桌面，也不自动推近电脑屏幕；只有用户主动点击显示器时才聚焦到显示器）
+        this.requestRender(6);
       },
       onEjected: () => {
         this.crtDisplay.setState('idle', null);
@@ -281,9 +292,18 @@ export class DeskExperience {
     loader.setMeshoptDecoder(MeshoptDecoder);
     this.callbacks.onLoadProgress?.(0.25, '正在加载三楼书桌 3D 模型与烘焙光影…');
 
+    const macPromise = loader
+      .loadAsync('/models/mac_128k.glb?v=m0001_4')
+      .then((g) => g.scene)
+      .catch((err) => {
+        console.warn('Failed to load mac_128k.glb, using procedural fallback:', err);
+        return null;
+      });
+
     loader.load(
       this.quality.modelUrl,
-      (gltf) => {
+      async (gltf) => {
+        const macGltfScene = await macPromise;
         const root = gltf.scene;
         root.traverse((obj) => {
           if (obj instanceof THREE.Mesh) {
@@ -331,9 +351,34 @@ export class DeskExperience {
             'pc_case',
             'pc_slot_frame',
             'pc_tape_slot',
+            'Cube002',
+            'Cube003',
+            'Cube004',
+            'Cube005',
+            'Cube006',
+            'Cube007',
+            'Cube008',
+            'Cube009',
+            'Cube.002',
+            'Cube.003',
+            'Cube.004',
+            'Cube.005',
+            'Cube.006',
+            'Cube.007',
+            'Cube.008',
+            'Cube.009',
+            'Cylinder004',
+            'Cylinder005',
+            'Cylinder006',
+            'Cylinder007',
+            'Cylinder.004',
+            'Cylinder.005',
+            'Cylinder.006',
+            'Cylinder.007',
             'crt_screen',
             'crt_power_btn',
             'crt_power_led',
+            'crt_monitor',
             'crt_monitor_1',
             'crt_monitor_2',
             'crt_monitor_3',
@@ -346,12 +391,15 @@ export class DeskExperience {
             node.visible = false;
           });
 
-          this.macClassic = buildMacClassic(root, {
+          const macOptions = {
             x: (caseBox.min.x + caseBox.max.x) / 2,
             deskY: deskBox.max.y,
             frontZ: caseBox.max.z - 0.02,
             shadows: this.quality.shadows,
-          });
+          };
+          this.macClassic =
+            (macGltfScene ? mountMacClassicFromGltf(root, macGltfScene, macOptions) : null) ??
+            buildMacClassic(root, macOptions);
         }
 
         // 桌上那本摊开的笔记本换成真正的牛皮纸档案袋：先按笔记本的位置量一下，再把旧网格藏掉
@@ -378,15 +426,22 @@ export class DeskExperience {
         }
 
         this.cameraRig.syncSceneAnchors(root);
+        this.deskLamp = replaceDeskLamp(root, { shadows: this.quality.shadows });
+        this.interactiveObjects.push(...this.deskLamp.interactiveMeshes);
         this.lighting.bindSceneObjects(root);
         const diskMeshes = this.tapeDeck.bindSceneObjects(root);
         // 原磁带网格已被软盘取代并隐藏，从可点击列表里剔除，换成新的软盘
         this.interactiveObjects = this.interactiveObjects.filter((obj) => obj.visible !== false);
         this.interactiveObjects.push(...diskMeshes);
         if (this.macClassic) {
-          this.interactiveObjects.push(this.macClassic.body, this.macClassic.powerButton);
+          this.interactiveObjects.push(
+            this.macClassic.body,
+            this.macClassic.screen,
+            this.macClassic.powerButton
+          );
         }
         this.booksDecor = addDeskBooks(this.scene, root, { shadows: this.quality.shadows });
+        this.wallClock = addWallClock(this.scene, root, { shadows: this.quality.shadows });
         this.penHolder = addPenHolder(this.scene, root, { shadows: this.quality.shadows });
         if (this.penHolder) this.interactiveObjects.push(this.penHolder.hit);
         this.keycapRig = new KeycapRig(root, { shadows: this.quality.shadows });
@@ -506,13 +561,10 @@ export class DeskExperience {
       }
       uv.needsUpdate = true;
 
-      this.crtScreenMat = new THREE.MeshPhysicalMaterial({
+      // 使用 toneMapped: false 的纯自发光贴图材质，跳过 ACES 灰化与环境反光，保证纯白菜单栏与锐利黑字
+      this.crtScreenMat = new THREE.MeshBasicMaterial({
         map: this.crtDisplay.texture,
-        emissiveMap: this.crtDisplay.texture,
-        emissive: new THREE.Color(0xffffff),
-        emissiveIntensity: 0.92,
-        roughness: 0.24,
-        specularIntensity: 0.45,
+        toneMapped: false,
       });
       crtScreen.material = this.crtScreenMat;
       this.crtDisplaySurface = crtScreen;
@@ -621,7 +673,7 @@ export class DeskExperience {
   private applyPowerVisuals(): void {
     this.crtDisplay.setPower(this.powerOn);
     if (this.crtScreenMat) {
-      this.crtScreenMat.emissiveIntensity = this.powerOn ? 0.92 : 0.02;
+      this.crtScreenMat.color.setHex(this.powerOn ? 0xffffff : 0x05080a);
     }
     if (this.crtPowerLedMat) {
       this.crtPowerLedMat.emissiveIntensity = this.powerOn ? 6.0 : 0.06;
@@ -635,6 +687,7 @@ export class DeskExperience {
   public togglePower(): boolean {
     this.powerOn = !this.powerOn;
     this.applyPowerVisuals();
+    this.requestRender(3);
     this.callbacks.onPowerChange?.(this.powerOn);
     return this.powerOn;
   }
@@ -645,9 +698,12 @@ export class DeskExperience {
       this.applyPowerVisuals();
       this.callbacks.onPowerChange?.(true);
     }
-    if (this.cameraRig.getMode() !== 'desk') {
-      this.cameraRig.returnToDesk();
+    const curMode = this.cameraRig.getMode();
+    // 在软盘盒特写 (floppies) 或桌面全景 (desk) 点击软盘时，严格保持当前镜头位置观看插盘动画，绝不跳回桌面或自动推近显示器
+    if (curMode !== 'desk' && curMode !== 'floppies') {
+      this.focusFloppyBox();
     }
+    this.requestShadowUpdate(4);
     this.tapeDeck.selectProject(projectId);
   }
 
@@ -655,6 +711,7 @@ export class DeskExperience {
     if (this.cameraRig.getMode() === 'monitor') {
       this.cameraRig.returnToDesk();
     }
+    this.requestShadowUpdate(4);
     this.tapeDeck.eject();
   }
 
@@ -667,12 +724,52 @@ export class DeskExperience {
   }
 
   public goToMonitor(): void {
-    this.monitorExitAccum = 0;
+    this.monitorEnterAccum = 0;
+    this.callbacks.onBackCursorChange?.(false, 0, 0);
+    this.tapeDeck.setHoveredProject(null, false);
+    this.requestRender(4);
     this.cameraRig.goToMonitor();
   }
 
-  public returnToDesk(): void {
-    this.monitorExitAccum = 0;
+  /** 第一阶段点击软盘收纳盒整体 -> Zoom in 进入第二阶段（软盘盒 + 麦金塔同框特写） */
+  public focusFloppyBox(): void {
+    if (this.cameraRig.getMode() === 'floppies') return;
+    if (this.calcFocused) this.exitCalculator();
+    if (this.deckFocused) this.exitDeck();
+    if (this.resumeFocused) this.exitResume();
+
+    this.sitePreviewProjectId = null;
+    this.tapeDeck.setHoveredProject(null, false);
+    this.clearHover(window.innerWidth / 2, window.innerHeight / 2);
+
+    const screenBox = this.crtDisplaySurface ? new THREE.Box3().setFromObject(this.crtDisplaySurface) : null;
+    const pose = this.tapeDeck.getStage2BoxCameraPose(screenBox, this.cameraRig.camera.aspect);
+    this.cameraRig.goToFloppies(pose.camPos, pose.target, pose.fov, 0.68);
+    this.requestRender(6);
+  }
+
+  /** 第二阶段点击空白处 / 按 Esc / 点返回按钮 -> 退出软盘盒特写回到桌面全景 */
+  public exitFloppyBox(): void {
+    if (this.cameraRig.getMode() !== 'floppies') return;
+    this.tapeDeck.setHoveredProject(null, false);
+    this.tapeDeck.eject();
+    this.callbacks.onBackCursorChange?.(false, 0, 0);
+    this.clearHover(window.innerWidth / 2, window.innerHeight / 2);
+    this.cameraRig.returnToDesk();
+    this.requestRender(6);
+  }
+
+  public returnToDesk(fromWheel = false): void {
+    const prevMode = this.cameraRig.getMode();
+    this.monitorEnterAccum = 0;
+    this.callbacks.onBackCursorChange?.(false, 0, 0);
+    this.requestRender(6);
+    // 只要电脑里插着软盘，返回桌面时统一自动弹出归位
+    this.tapeDeck.eject();
+    if (prevMode === 'floppies') {
+      this.exitFloppyBox();
+      return;
+    }
     if (this.resumeFocused) {
       this.exitResume();
       return;
@@ -685,7 +782,7 @@ export class DeskExperience {
       this.exitDeck();
       return;
     }
-    this.cameraRig.returnToDesk();
+    this.cameraRig.returnToDesk(fromWheel);
   }
 
   public isDeckFocused(): boolean {
@@ -828,11 +925,13 @@ export class DeskExperience {
     return { position, target, distance, halfWidth };
   }
 
-  /** 点空白处 / Esc：镜头退回书桌，景深关掉（磁带机照常在放） */
+  /** 点空白处 / Esc / 点返回：收拢磁带盒、隐藏返回标签、镜头退回书桌，景深关掉（磁带机照常在放） */
   public exitDeck(): void {
     if (!this.deckFocused) return;
     this.deckFocused = false;
     this.knobDrag = null;
+    this.cassetteRack?.setHover(null, null);
+    this.callbacks.onBackCursorChange?.(false, 0, 0);
     if (this.bokehPass) this.bokehPass.enabled = false;
     if (this.deckFillLight) {
       this.deckFillLight.visible = false;
@@ -840,6 +939,7 @@ export class DeskExperience {
     }
     this.clearHover(window.innerWidth / 2, window.innerHeight / 2);
     this.cameraRig.returnToDesk();
+    this.requestRender(6);
   }
 
   /** 键盘快捷键：空格 播放/停止，← 倒带，→ 快进，↑↓ 音量 */
@@ -855,25 +955,33 @@ export class DeskExperience {
     this.tapeAudio.setVolume(this.tapeAudio.state.volume + delta);
   }
 
-  /** 现在有没有音乐在响：磁带机在放，而且没静音 */
+  /** 现在有没有音乐在响：背景音乐在放，或磁带机在放且没静音 */
   public isSoundOn(): boolean {
     const s = this.tapeAudio.state;
-    return s.transport === 'play' && !s.muted;
+    return this.ambientAudio.isPlaying() || (s.transport === 'play' && !s.muted);
   }
 
   /**
-   * 右下角的声音开关：
-   * 开 —— 取消静音；机器里没磁带就装一盘（LO-FI），装了没在放就按下播放键
-   * 关 —— 静音（磁带照常走带）
+   * 声音总开关：
+   * 开 —— 优先开启后台配置的多轨背景音乐（若未配置背景音乐则自动放一盘 LO-FI 磁带）；同时取消磁带静音
+   * 关 —— 暂停背景音乐并静音磁带
    */
   public setSoundOn(on: boolean): void {
     this.tapeAudio.unlock(); // 浏览器只认点击回调里的同步调用
     const s = this.tapeAudio.state;
     if (!on) {
+      this.ambientAudio.setMasterOn(false);
       if (!s.muted) this.tapeAudio.toggleMute();
+      this.callbacks.onDeckStateChange?.(this.tapeAudio.state, this.tapeAudio.tapeTitle);
       return;
     }
     if (s.muted) this.tapeAudio.toggleMute();
+    if (this.ambientAudio.hasTracks()) {
+      this.ambientAudio.setDucked(this.tapeAudio.state.transport === 'play' && !this.tapeAudio.state.muted);
+      this.ambientAudio.setMasterOn(true);
+      this.callbacks.onDeckStateChange?.(this.tapeAudio.state, this.tapeAudio.tapeTitle);
+      return;
+    }
     if (s.tape < 0) {
       // 磁带盒在、那一盘也还在盒里：让它飞进机器；否则至少让声音先响起来
       if (this.cassetteRack?.isLoadable(SOUND_ON_TAPE)) this.cassetteRack.play(SOUND_ON_TAPE);
@@ -1034,16 +1142,35 @@ export class DeskExperience {
     return this.calculator.resolvePress(this.raycaster).buttonId;
   }
 
-  public goToWindow(): void {
-    this.cameraRig.goToWindow();
-  }
-
   public stepCrtPage(delta: number): void {
     this.crtDisplay.stepPage(delta);
   }
 
   public scrollCrtBy(deltaY: number): void {
     this.crtDisplay.scrollBy(deltaY);
+  }
+
+  public wantsCrtTextInput(): boolean {
+    return this.cameraRig.getMode() === 'monitor' && this.crtDisplay.wantsTextInput();
+  }
+
+  public handleCrtKeyDown(e: KeyboardEvent): boolean {
+    if (this.cameraRig.getMode() !== 'monitor') return false;
+    return this.crtDisplay.handleKeyDown(e);
+  }
+
+  public insertCrtText(text: string): void {
+    if (this.cameraRig.getMode() !== 'monitor') return;
+    this.crtDisplay.insertText(text);
+  }
+
+  private requestRender(frames = 2): void {
+    this.renderFramesLeft = Math.max(this.renderFramesLeft, frames);
+  }
+
+  private requestShadowUpdate(frames = 2): void {
+    this.shadowFramesLeft = Math.max(this.shadowFramesLeft, frames);
+    this.requestRender(frames);
   }
 
   private bindEvents(): void {
@@ -1055,21 +1182,102 @@ export class DeskExperience {
     this.canvas.addEventListener('pointermove', this.handlePointerMove);
     this.canvas.addEventListener('pointerdown', this.handlePointerDown);
     this.canvas.addEventListener('pointerleave', this.handlePointerLeave);
+    this.canvas.addEventListener('contextmenu', this.handleContextMenu);
     window.addEventListener('pointerup', this.handlePointerUp);
     this.canvas.addEventListener('wheel', this.handleWheel, { passive: false });
   }
 
+  private drawerLayoutMode: 'drawer' | 'case' | 'full' = 'drawer';
+  private sitePreviewProjectId: string | null = null;
+
+  public setDrawerLayout(mode: 'drawer' | 'case' | 'full', animate = true): void {
+    this.drawerLayoutMode = mode;
+    this.applyDrawerLayout(animate);
+    this.requestRender(6);
+  }
+
+  private applyDrawerLayout(animate: boolean): void {
+    const w = Math.max(1, this.canvas.clientWidth || window.innerWidth);
+    const h = Math.max(1, this.canvas.clientHeight || window.innerHeight);
+    let shiftRightPx = 0;
+    let shiftDownPx = 0;
+    if (this.drawerLayoutMode === 'drawer') {
+      if (w >= 960) {
+        const drawerW = Math.min(Math.round(w * 0.475), 720);
+        shiftRightPx = drawerW * 0.5;
+        shiftDownPx = 24;
+      } else {
+        shiftRightPx = 0;
+        shiftDownPx = Math.round(48 + h * 0.17 - h * 0.5);
+      }
+    } else if (this.drawerLayoutMode === 'case') {
+      if (w >= 960) {
+        shiftRightPx = Math.round(w * 0.18);
+        shiftDownPx = Math.round(-h * 0.06);
+      }
+    }
+    this.cameraRig.setScreenCenterShift(shiftRightPx, shiftDownPx, animate, 0.64);
+  }
+
+  public focusSiteSection(
+    section: 'hero' | 'work' | 'about' | 'music' | 'contact' | 'explore',
+    animate = true
+  ): void {
+    if (this.cameraRig.getMode() !== 'desk') return;
+    if (section !== 'work') {
+      this.sitePreviewProjectId = null;
+      this.tapeDeck.setHoveredProject(null, false);
+      this.cameraRig.clearDeskPointFocus(0.62);
+    }
+    if (section === 'hero') this.cameraRig.setDeskViewPreset(0, 0.02, -0.18, animate, 0.64);
+    else if (section === 'explore') this.cameraRig.setDeskViewPreset(0, 0, 0, animate, 0.64);
+    else if (section === 'work') this.cameraRig.setDeskViewPreset(0.24, 0.22, -0.24, animate, 0.68);
+    else if (section === 'about') this.cameraRig.setDeskViewPreset(-0.26, 0.24, -0.2, animate, 0.68);
+    else if (section === 'music') this.cameraRig.setDeskViewPreset(-0.42, 0.18, -0.16, animate, 0.68);
+    else if (section === 'contact') this.cameraRig.setDeskViewPreset(0.42, 0.14, -0.14, animate, 0.68);
+    this.requestRender(6);
+  }
+
+  public previewFloppy(projectId: string | null, zoomCamera = true): void {
+    this.sitePreviewProjectId = projectId;
+    if (!projectId) {
+      this.tapeDeck.setHoveredProject(null, false);
+      this.cameraRig.clearDeskPointFocus(0.62);
+      this.requestRender(6);
+      return;
+    }
+    this.tapeDeck.setHoveredProject(projectId, zoomCamera);
+    if (zoomCamera && this.cameraRig.getMode() === 'desk') {
+      const pose = this.tapeDeck.getShowcaseCameraPose(projectId);
+      if (pose) {
+        this.cameraRig.focusDeskPoint(pose.camPos, pose.target, pose.fov, 0.56);
+      }
+    }
+    this.requestRender(6);
+  }
+
+  public playTapeByIndex(index: number): void {
+    this.tapeAudio.unlock();
+    this.cassetteRack?.play(index);
+    this.requestRender(4);
+  }
+
+  public resize(): void {
+    this.handleResize();
+  }
+
   private handleResize = (): void => {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    this.renderer.setSize(w, h);
+    const w = Math.max(1, this.canvas.clientWidth || window.innerWidth);
+    const h = Math.max(1, this.canvas.clientHeight || window.innerHeight);
+    this.renderer.setSize(w, h, false);
     this.composer.setSize(w, h);
     if (this.bloomPass) {
       const pr = Math.min(window.devicePixelRatio, this.quality.pixelRatioCap);
       this.bloomPass.setSize(w * pr * BLOOM_RESOLUTION_SCALE, h * pr * BLOOM_RESOLUTION_SCALE);
     }
-    this.shadowFramesLeft = 2;
-    this.cameraRig.setAspect(w / h);
+    this.requestShadowUpdate(2);
+    this.cameraRig.setViewportSize(w, h);
+    this.applyDrawerLayout(false);
   };
 
   private handleWheel = (e: WheelEvent): void => {
@@ -1089,37 +1297,27 @@ export class DeskExperience {
     const mode = this.cameraRig.getMode();
     if (mode === 'monitor') {
       e.preventDefault();
-      // 往回滚（滚轮缩小方向）：屏幕里已经滚到顶了，就顺势退出屏幕特写、回到桌面全景。
-      // 还在往下翻内容时，滚轮继续交给屏幕里的窗口用。
-      if (e.deltaY > 0 && this.crtDisplay.isAtScrollTop()) {
-        const now = performance.now();
-        if (now - this.monitorExitAt > 500) this.monitorExitAccum = 0;
-        this.monitorExitAt = now;
-        this.monitorExitAccum += e.deltaY;
-        if (this.monitorExitAccum >= 60) {
-          this.monitorExitAccum = 0;
-          this.markActive();
-          this.returnToDesk();
-        }
-        return;
-      }
-      this.monitorExitAccum = 0;
+      // 最大化显示器状态下，滚轮只滚动屏内画面内容，不退出特写（只有点击「返回桌面」或按 Esc 才返回）
       this.crtDisplay.scrollBy(e.deltaY * 1.15);
       return;
     }
 
     if (mode === 'desk') {
-      // 如果鼠标正好指在 3D 显示器屏幕上，滚轮优先滚动屏幕里打开的窗口；其余区域滚轮缩放相机距离
-      if (this.crtDisplaySurface) {
-        this.raycaster.setFromCamera(this.pointer, this.cameraRig.camera);
-        const hits = this.raycaster.intersectObject(this.crtDisplaySurface, false);
-        if (hits.length > 0) {
-          e.preventDefault();
-          this.crtDisplay.scrollBy(e.deltaY * 1.15);
-          return;
-        }
-      }
       e.preventDefault();
+      // 滚轮一直往前拉到最近距离后，继续往前滚自动无缝切入电脑特写（无需额外点击）
+      if (e.deltaY < 0 && this.cameraRig.isAtMinDeskZoom()) {
+        const now = performance.now();
+        if (now - this.monitorEnterAt > 500) this.monitorEnterAccum = 0;
+        this.monitorEnterAt = now;
+        this.monitorEnterAccum += -e.deltaY;
+        if (this.monitorEnterAccum >= 50) {
+          this.monitorEnterAccum = 0;
+          this.markActive();
+          this.goToMonitor();
+        }
+        return;
+      }
+      this.monitorEnterAccum = 0;
       this.cameraRig.zoomDeskBy(e.deltaY);
     }
   };
@@ -1136,8 +1334,8 @@ export class DeskExperience {
     this.updatePointer(e);
 
     const mode = this.cameraRig.getMode();
-    // 磁带机特写里磁带盒也要能指、要点，所以只在别的特写里才收掉它的悬停
-    if (this.calcFocused || (mode !== 'desk' && !this.deckFocused)) {
+    // 两段式交互：只有进入磁带机第二阶段特写 (deckFocused) 后才允许磁带盒摊开与单盘探出
+    if (!this.deckFocused) {
       this.cassetteRack?.setHover(null, null);
     }
 
@@ -1149,31 +1347,52 @@ export class DeskExperience {
         if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
         // 往上 / 往右拖是调大
         this.tapeAudio.setVolume(drag.start + (dx - dy) / 170);
+        this.callbacks.onBackCursorChange?.(false, e.clientX, e.clientY);
         this.setDeckHover('knob', e.clientX, e.clientY);
         return;
+      }
+      if (this.cameraRig.isOrbitDragging()) {
+        const moved = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
+        if (moved > 4) {
+          this.cameraRig.moveOrbitDrag(e.clientX, e.clientY);
+          this.canvas.style.cursor = 'grabbing';
+          this.callbacks.onBackCursorChange?.(false, e.clientX, e.clientY);
+          this.setDeckHover(null, e.clientX, e.clientY);
+          return;
+        }
       }
       const pick = this.pickDeck();
       if (pick?.control || pick?.onBody) {
         // 机身和按键优先：磁带盒在机身后面，被挡住的部分不该被点穿
         this.cassetteRack?.setHover(null, null);
-        this.canvas.style.cursor = pick.control ? 'pointer' : 'default';
+        this.callbacks.onBackCursorChange?.(false, e.clientX, e.clientY);
+        this.canvas.style.cursor = pick.control ? 'pointer' : 'grab';
         this.setDeckHover(pick.control ?? null, e.clientX, e.clientY);
+        this.requestRender(4);
         return;
       }
-      // 磁带盒：特写里也能直接指到某盘磁带、点一下就换带
+      // 第二阶段磁带盒：指到磁带盒才摊开，指到具体某盘磁带才探出，点一下装带
       this.raycaster.setFromCamera(this.pointer, this.cameraRig.camera);
       const rackPick = this.cassetteRack?.pick(this.raycaster) ?? null;
       this.cassetteRack?.setHover(rackPick?.box ?? null, rackPick?.index ?? null);
       this.setDeckHover(null, e.clientX, e.clientY);
       if (rackPick?.over) {
+        this.callbacks.onBackCursorChange?.(false, e.clientX, e.clientY);
         const index = rackPick.index;
         this.canvas.style.cursor = index !== null ? 'pointer' : 'default';
         if (index !== null && this.cassetteRack) {
           this.callbacks.onHoverChange?.(this.cassetteRack.metaOf(index), e.clientX, e.clientY);
+        } else {
+          this.callbacks.onHoverChange?.(null, e.clientX, e.clientY);
         }
+        this.requestRender(4);
         return;
       }
-      this.canvas.style.cursor = 'default';
+      // 悬停在磁带机与磁带盒以外的其他位置：显示跟随光标的「← 返回」标签，点击返回桌面（按住拖拽仍可环绕视角）
+      this.callbacks.onHoverChange?.(null, e.clientX, e.clientY);
+      this.callbacks.onBackCursorChange?.(true, e.clientX, e.clientY);
+      this.canvas.style.cursor = 'pointer';
+      this.requestRender(4);
       return;
     }
 
@@ -1181,13 +1400,6 @@ export class DeskExperience {
       const buttonId = this.pickCalculatorButton();
       this.calculator?.setHovered(buttonId);
       this.canvas.style.cursor = buttonId ? 'pointer' : 'default';
-      this.clearHover(e.clientX, e.clientY);
-      return;
-    }
-
-    if (mode === 'window') {
-      this.cameraRig.moveWindowDrag(e.clientX, e.clientY);
-      this.canvas.style.cursor = 'grab';
       this.clearHover(e.clientX, e.clientY);
       return;
     }
@@ -1231,6 +1443,59 @@ export class DeskExperience {
       return;
     }
 
+    // 第二阶段（软盘收纳盒特写）：悬停某张软盘时单盘抽出，悬停其他空白位置时显示跟随光标的 Back 返回标签
+    if (mode === 'floppies') {
+      this.crtDisplay.setPointerUv(null);
+      this.raycaster.setFromCamera(this.pointer, this.cameraRig.camera);
+      const pick = this.tapeDeck.pickInStage2(this.raycaster);
+
+      if (pick?.kind === 'disk') {
+        this.tapeDeck.setHoveredProject(pick.project.id, false);
+        this.hoveredMeta = null;
+        this.callbacks.onHoverChange?.(null, e.clientX, e.clientY);
+        this.callbacks.onBackCursorChange?.(false, e.clientX, e.clientY);
+        this.canvas.style.cursor = 'pointer';
+        this.requestRender(4);
+        return;
+      }
+
+      this.tapeDeck.setHoveredProject(null, false);
+      if (pick?.kind === 'holder') {
+        this.hoveredMeta = null;
+        this.callbacks.onHoverChange?.(null, e.clientX, e.clientY);
+        this.callbacks.onBackCursorChange?.(false, e.clientX, e.clientY);
+        this.canvas.style.cursor = 'default';
+        this.requestRender(4);
+        return;
+      }
+
+      // 左侧麦金塔电脑整体（屏幕或机身正面）可直接点击推近阅读，其余所有位置一律显示「← 返回」提示
+      const macTargets = [this.crtDisplaySurface, this.macClassic?.body].filter(Boolean) as THREE.Object3D[];
+      if (macTargets.length > 0 && this.raycaster.intersectObjects(macTargets, false).length > 0) {
+        const screenMeta: InteractiveTargetMeta = {
+          id: 'crt_screen',
+          label: '查看电脑桌面',
+          action: 'computer',
+        };
+        this.hoveredMeta = screenMeta;
+        this.callbacks.onBackCursorChange?.(false, e.clientX, e.clientY);
+        this.callbacks.onHoverChange?.(screenMeta, e.clientX, e.clientY);
+        this.canvas.style.cursor = 'pointer';
+        return;
+      }
+
+      if (this.hoveredMeta) {
+        this.hoveredMeta = null;
+        this.callbacks.onHoverChange?.(null, e.clientX, e.clientY);
+      }
+      this.canvas.style.cursor = 'pointer';
+      this.callbacks.onBackCursorChange?.(true, e.clientX, e.clientY);
+      this.requestRender(2);
+      return;
+    }
+
+    this.callbacks.onBackCursorChange?.(false, e.clientX, e.clientY);
+
     // 桌面主视角：支持按住拖拽微调视角（带安全范围限制）
     if (this.cameraRig.isDeskDragging()) {
       this.cameraRig.moveDeskDrag(e.clientX, e.clientY);
@@ -1245,39 +1510,42 @@ export class DeskExperience {
     const hit = hits[0]?.object;
     const hitKey =
       hit?.name.startsWith('lamp_head_') || hit?.name === 'lamp_bulb' ? 'lamp_head' : hit?.name;
-    // 软盘按网格反查项目（后台新增的软盘不在 INTERACTIVE_META 里）
-    const meta = this.tapeDeck.metaForMesh(hit) ?? (hitKey ? INTERACTIVE_META[hitKey] ?? null : null);
+    // 第一阶段桌面全景：整个收纳盒与盒内所有软盘一律作为整体识别（不触发单盘移动）
+    const meta = this.tapeDeck.metaForMesh(hit, false) ?? (hitKey ? INTERACTIVE_META[hitKey] ?? null : null);
 
     if (meta) {
       this.cassetteRack?.setHover(null, null);
       this.hoveredMeta = meta;
-      this.tapeDeck.setHoveredProject(meta.action === 'tape' ? meta.projectId ?? null : null);
+      if (!this.sitePreviewProjectId) {
+        this.tapeDeck.setHoveredProject(null, false);
+      }
       this.canvas.style.cursor = 'pointer';
       this.callbacks.onHoverChange?.(meta, e.clientX, e.clientY);
       return;
     }
 
-    // 磁带盒：鼠标移上去，这一盒的磁带升起来摊开；指到哪盘，哪盘往外探
+    // 第一阶段桌面全景：磁带盒与磁带播放器视为一个整体（悬停不摊开磁带，只提示点击进入特写）
     const rackPick = this.cassetteRack?.pick(this.raycaster) ?? null;
-    this.cassetteRack?.setHover(rackPick?.box ?? null, rackPick?.index ?? null);
-    this.hoveredMeta = null;
-    this.tapeDeck.setHoveredProject(null);
+    this.cassetteRack?.setHover(null, null);
+    if (!this.sitePreviewProjectId) {
+      this.tapeDeck.setHoveredProject(null, false);
+    }
     if (rackPick?.over) {
-      const index = rackPick.index;
-      this.canvas.style.cursor = index !== null ? 'pointer' : 'grab';
-      this.callbacks.onHoverChange?.(
-        index !== null && this.cassetteRack ? this.cassetteRack.metaOf(index) : null,
-        e.clientX,
-        e.clientY
-      );
+      const deckMeta = INTERACTIVE_META['cassette_player'];
+      this.hoveredMeta = deckMeta;
+      this.canvas.style.cursor = 'pointer';
+      this.callbacks.onHoverChange?.(deckMeta, e.clientX, e.clientY);
       return;
     }
+    this.hoveredMeta = null;
     this.canvas.style.cursor = 'grab';
     this.callbacks.onHoverChange?.(null, e.clientX, e.clientY);
   };
 
   private clearHover(x: number, y: number): void {
-    this.tapeDeck.setHoveredProject(null);
+    if (!this.sitePreviewProjectId) {
+      this.tapeDeck.setHoveredProject(null, false);
+    }
     if (this.hoveredMeta) {
       this.hoveredMeta = null;
       this.callbacks.onHoverChange?.(null, x, y);
@@ -1286,17 +1554,43 @@ export class DeskExperience {
 
   private handlePointerLeave = (): void => {
     this.cassetteRack?.setHover(null, null);
+    this.callbacks.onBackCursorChange?.(false, 0, 0);
+    if (this.cameraRig.getMode() === 'floppies') {
+      this.tapeDeck.setHoveredProject(null, false);
+      this.requestRender(4);
+    }
     if (this.deckFocused && !this.knobDrag) {
       this.hoveredMeta = null;
       this.callbacks.onHoverChange?.(null, 0, 0);
     }
   };
 
+  private handleContextMenu = (e: MouseEvent): void => {
+    const mode = this.cameraRig.getMode();
+    if (mode !== 'monitor' && !this.crtDisplaySurface) return;
+    const rect = this.canvas.getBoundingClientRect();
+    this.pointer.set(
+      ((e.clientX - rect.left) / rect.width) * 2 - 1,
+      -((e.clientY - rect.top) / rect.height) * 2 + 1
+    );
+    this.raycaster.setFromCamera(this.pointer, this.cameraRig.camera);
+    const hits = this.crtDisplaySurface ? this.raycaster.intersectObject(this.crtDisplaySurface, false) : [];
+    if (hits[0]?.uv) {
+      e.preventDefault();
+      this.markActive();
+      this.crtDisplay.handleRightClickAtUv(hits[0].uv);
+    } else if (mode === 'monitor') {
+      e.preventDefault();
+    }
+  };
+
   private handlePointerDown = (e: PointerEvent): void => {
+    if (e.button === 2) return;
+    this.markActive();
     this.pointerDownPos = { x: e.clientX, y: e.clientY };
     this.updatePointer(e);
     if (this.deckFocused) {
-      // 按住旋钮开始拖：上下拖调音量，单纯点一下是静音
+      // 按住旋钮开始拖：上下拖调音量，单纯点一下是静音；其他区域按住拖动围绕磁带机环绕镜头
       if (this.pickDeck()?.control === 'knob') {
         this.knobDrag = {
           x: e.clientX,
@@ -1306,6 +1600,8 @@ export class DeskExperience {
         };
         this.canvas.setPointerCapture?.(e.pointerId);
         this.canvas.style.cursor = 'ns-resize';
+      } else {
+        this.cameraRig.beginOrbitDrag(e.clientX, e.clientY);
       }
       return;
     }
@@ -1321,13 +1617,10 @@ export class DeskExperience {
     }
 
     const mode = this.cameraRig.getMode();
-    if (mode === 'window') {
-      this.cameraRig.beginWindowDrag(e.clientX, e.clientY);
-      this.canvas.style.cursor = 'grabbing';
-    } else if (mode === 'desk') {
-      this.cameraRig.beginDeskDrag(e.clientX, e.clientY);
+    if (mode === 'desk') {
+      this.cameraRig.beginOrbitDrag(e.clientX, e.clientY);
     } else if (mode === 'monitor') {
-      // 按在窗口标题栏上 = 拖窗口；否则按住拖动 = 滚动屏幕内容
+      // 最大化显示器状态下只操作屏内画面：按标题栏拖窗口，其余按住拖动滚动屏内内容，不移动镜头
       this.isDraggingCrtScroll = !this.crtPointerDown();
       this.lastTouchY = e.clientY;
     }
@@ -1342,10 +1635,13 @@ export class DeskExperience {
   }
 
   private handlePointerUp = (e: PointerEvent): void => {
+    if (e.button === 2) return;
+    this.markActive();
     const mode = this.cameraRig.getMode();
     this.updatePointer(e);
 
     if (this.deckFocused) {
+      this.cameraRig.endOrbitDrag();
       if (this.knobDrag) {
         const moved = this.knobDrag.moved;
         this.knobDrag = null;
@@ -1364,9 +1660,8 @@ export class DeskExperience {
         this.tapeAudio.press(pick.control);
         return;
       }
-      // 点在机身上不退出，只有点背景才退回书桌
       if (pick?.onBody) return;
-      // 特写里直接点磁带盒里的磁带：当场换带，不用先退回桌面
+      // 特写里直接点磁带盒里的磁带：当场换带，保持在当前特写机位
       this.raycaster.setFromCamera(this.pointer, this.cameraRig.camera);
       const rackPick = this.cassetteRack?.pick(this.raycaster);
       if (rackPick?.over) {
@@ -1377,6 +1672,7 @@ export class DeskExperience {
         }
         return;
       }
+      // 点击磁带机与磁带盒以外的其他位置（非拖拽）：与项目软盘盒一致，退回桌面全景
       this.exitDeck();
       return;
     }
@@ -1409,15 +1705,7 @@ export class DeskExperience {
       return;
     }
 
-    if (mode === 'window') {
-      this.cameraRig.endWindowDrag();
-      this.canvas.style.cursor = 'grab';
-      return;
-    }
-
-    if (mode === 'desk') {
-      this.cameraRig.endDeskDrag();
-    }
+    this.cameraRig.endOrbitDrag();
 
     const dist = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
 
@@ -1425,12 +1713,15 @@ export class DeskExperience {
       this.isDraggingCrtScroll = false;
       this.raycaster.setFromCamera(this.pointer, this.cameraRig.camera);
 
-      // 优先命中 3D 显示器屏幕内部的按钮或图片；拖过窗口标题栏的话这里只收尾不点击
+      // 优先命中 3D 显示器屏幕内部的按钮、窗口拖放或桌面图标拖放
       if (this.crtDisplaySurface) {
         const screenHits = this.raycaster.intersectObject(this.crtDisplaySurface, false);
         if (screenHits[0]?.uv) {
-          if (dist <= 6) this.crtDisplay.pointerUpAtUv(screenHits[0].uv);
-          else this.crtDisplay.cancelDrag();
+          if (dist <= 6 || this.crtDisplay.isDragging()) {
+            this.crtDisplay.pointerUpAtUv(screenHits[0].uv);
+          } else {
+            this.crtDisplay.cancelDrag();
+          }
           return;
         }
       }
@@ -1450,32 +1741,52 @@ export class DeskExperience {
 
     if (dist > 6) return;
 
+    // 第二阶段（软盘收纳盒特写）点击分发：点软盘插入电脑，点屏幕推近阅读，点其余任意位置返回桌面全景
+    if (mode === 'floppies') {
+      this.raycaster.setFromCamera(this.pointer, this.cameraRig.camera);
+      const pick = this.tapeDeck.pickInStage2(this.raycaster);
+      if (pick?.kind === 'disk') {
+        this.tapeDeck.setHoveredProject(null, false);
+        this.selectProjectTape(pick.project.id);
+        return;
+      }
+      if (pick?.kind === 'holder') {
+        return;
+      }
+      const macTargets = [this.crtDisplaySurface, this.macClassic?.body].filter(Boolean) as THREE.Object3D[];
+      if (macTargets.length > 0 && this.raycaster.intersectObjects(macTargets, false).length > 0) {
+        this.goToMonitor();
+        return;
+      }
+      this.exitFloppyBox();
+      return;
+    }
+
     this.raycaster.setFromCamera(this.pointer, this.cameraRig.camera);
     const hits = this.raycaster.intersectObjects(this.interactiveObjects, false);
     const hit = hits[0]?.object;
     if (!hit) {
-      // 没点到别的物件：看看是不是点中了磁带盒里的某盘磁带（这次点击同时放行音频）
+      // 第一阶段桌面全景：点击磁带盒或盒内磁带与点击磁带机一致，作为整体先聚焦推近到第二阶段特写
       const rackPick = this.cassetteRack?.pick(this.raycaster);
-      if (rackPick && rackPick.index !== null) {
-        this.tapeAudio.unlock();
-        this.cassetteRack?.play(rackPick.index);
+      if (rackPick?.over) {
+        this.clearHover(e.clientX, e.clientY);
+        this.focusDeck();
       }
       return;
     }
 
     const hitKey =
       hit.name.startsWith('lamp_head_') || hit.name === 'lamp_bulb' ? 'lamp_head' : hit.name;
-    const meta = this.tapeDeck.metaForMesh(hit) ?? INTERACTIVE_META[hitKey];
+    const meta = this.tapeDeck.metaForMesh(hit, false) ?? INTERACTIVE_META[hitKey];
     if (!meta) return;
 
-    if (meta.action === 'window') {
-      this.clearHover(e.clientX, e.clientY);
-      this.cameraRig.goToWindow();
-    } else if (meta.action === 'lamp') {
+    if (meta.action === 'lamp') {
       const on = this.lighting.toggleLamp();
+      this.requestShadowUpdate(2);
       this.callbacks.onLampToggle?.(on);
     } else if (meta.action === 'floor_lamp') {
       this.lighting.toggleFloorLamp();
+      this.requestShadowUpdate(2);
     } else if (meta.action === 'power') {
       this.togglePower();
     } else if (meta.action === 'computer') {
@@ -1492,6 +1803,9 @@ export class DeskExperience {
     } else if (meta.action === 'deck') {
       this.clearHover(e.clientX, e.clientY);
       this.focusDeck();
+    } else if (meta.action === 'floppy_box') {
+      this.clearHover(e.clientX, e.clientY);
+      this.focusFloppyBox();
     } else if (meta.action === 'tape' && meta.projectId) {
       this.clearHover(e.clientX, e.clientY);
       this.selectProjectTape(meta.projectId);
@@ -1500,29 +1814,55 @@ export class DeskExperience {
 
   private animate = (): void => {
     this.animId = requestAnimationFrame(this.animate);
-    const now = performance.now();
-    const busy = this.isBusy(now);
-    // 空闲时降到 30 帧：画面基本静止，帧率减半，GPU 占用和发热也跟着降
-    if (!busy && now - this.lastFrameAt < IDLE_FRAME_INTERVAL) return;
-    this.lastFrameAt = now;
+    if (document.hidden) return;
 
+    const now = performance.now();
     const dt = Math.min(0.05, this.clock.getDelta());
     const elapsed = this.clock.elapsedTime;
 
+    // 音频播放仍保留硬件线程驱动；只在需要动画/输入时更新视觉控制器
+    this.tapeAudio.update(dt);
+    this.ambientAudio.update(dt);
+    const crtUpdated = this.crtDisplay.update(dt, elapsed);
+    const clockTicked = this.wallClock?.update(elapsed) ?? false;
+
+    const bloomSettling =
+      this.bloomPass !== null &&
+      Math.abs(this.bloomPass.strength - (this.cameraRig.getMode() === 'monitor' ? 0 : BLOOM_STRENGTH)) > 0.002;
+    const exposureSettling =
+      Math.abs(this.renderer.toneMappingExposure - (this.deckFocused ? DECK_EXPOSURE : BASE_EXPOSURE)) > 0.002;
+
+    const shadowsMoving =
+      this.tapeDeck.isBusy() ||
+      !!this.cassetteRack?.isBusy() ||
+      !!this.resumeFolder?.isBusy() ||
+      this.calcFocused;
+
+    const active =
+      this.isBusy(now) ||
+      crtUpdated ||
+      clockTicked ||
+      bloomSettling ||
+      exposureSettling ||
+      shadowsMoving ||
+      this.renderFramesLeft > 0 ||
+      this.shadowFramesLeft > 0;
+
+    // 关键节能逻辑：没有任何动画、输入或 CRT 变更时彻底跳过 WebGL 渲染（0 FPS），CPU/GPU 与风扇立即降温
+    if (!active) return;
+
+    if (this.renderFramesLeft > 0) this.renderFramesLeft -= 1;
+
     this.cameraRig.update(dt);
-    this.windowView.update(elapsed);
     this.lighting.update(elapsed);
     this.tapeDeck.update(dt);
     this.keycapRig?.update(dt);
     this.penHolder?.update(dt);
-    this.tapeAudio.update(dt);
     this.cassettePlayer?.update(dt);
     this.cassetteRack?.update(dt);
-    this.crtDisplay.update(dt, elapsed);
     this.calculator?.update(dt, elapsed);
     this.resumeFolder?.update(dt, elapsed);
 
-    // 贴近屏幕时把泛光收掉：整屏白色窗口会被泛光糊成一片，文字看不清
     if (this.bloomPass) {
       const target = this.cameraRig.getMode() === 'monitor' ? 0 : BLOOM_STRENGTH;
       const next = THREE.MathUtils.lerp(this.bloomPass.strength, target, Math.min(1, dt * 6));
@@ -1530,7 +1870,6 @@ export class DeskExperience {
       this.bloomPass.enabled = next > 0.004;
     }
 
-    // 磁带机特写：这一组就在台灯正下方，按桌面全景的曝光会白成一片，收一点才看得清标签和按键
     const exposureTarget = this.deckFocused ? DECK_EXPOSURE : BASE_EXPOSURE;
     this.renderer.toneMappingExposure = THREE.MathUtils.lerp(
       this.renderer.toneMappingExposure,
@@ -1538,31 +1877,35 @@ export class DeskExperience {
       Math.min(1, dt * 5)
     );
 
-    // 阴影只在有东西动、或切换机位后的几帧里重算
-    if (busy || this.shadowFramesLeft > 0) {
+    // 阴影只在物理物件/光源实际变化时才重算（鼠标悬停、屏内操作、放音乐绝不重算阴影）
+    if (shadowsMoving || this.shadowFramesLeft > 0) {
       this.renderer.shadowMap.needsUpdate = true;
       if (this.shadowFramesLeft > 0) this.shadowFramesLeft -= 1;
     }
 
-    this.composer.render();
+    // 电脑特写且后处理关闭时，直出 WebGL 硬件 MSAA 渲染，跳过 EffectComposer 离屏二次采样，文字最锐利且更省电
+    const directCrisp =
+      this.cameraRig.getMode() === 'monitor' &&
+      (!this.bloomPass || !this.bloomPass.enabled) &&
+      (!this.bokehPass || !this.bokehPass.enabled);
+    if (directCrisp) {
+      this.renderer.render(this.scene, this.cameraRig.camera);
+    } else {
+      this.composer.render();
+    }
   };
 
   /**
-   * 场景现在是否「有东西在动」：
-   * 镜头过渡中、磁带在走、磁带机/计算器特写、或最近 0.9 秒内有输入，都算忙。
+   * 场景现在是否「真正在动」：相机未到位、拖拽中、CRT 视频/读盘动画、或最近 450ms 内有交互，才满帧渲染；
+   * 静止阅读屏幕或静止听歌时自动休眠，不空烧显卡。
    */
   private isBusy(now: number): boolean {
     if (document.hidden) return false;
-    if (this.cameraRig.getMode() !== 'desk') return true;
     if (!this.cameraRig.isSettled()) return true;
-    if (this.tapeAudio.state.transport !== 'stop') return true;
-    if (this.deckFocused || this.calcFocused || this.resumeFocused) return true;
-    // 档案袋在飞 / 在开盖 / 纸在抽出来，也要按 60 帧走
-    if (this.resumeFolder?.isBusy()) return true;
-    if (this.isDraggingCrtScroll || this.knobDrag) return true;
-    if (this.isDeskDragging()) return true;
-    // 换带时仓门在翻、磁带在飞：这时候画面和阴影都得跟着动
-    if (this.cassetteRack?.isBusy()) return true;
+    if (this.tapeDeck.isBusy() || this.cassetteRack?.isBusy()) return true;
+    if (this.deckFocused && this.tapeAudio.speed !== 0) return true;
+    if (this.isDraggingCrtScroll || this.knobDrag || this.isDeskDragging()) return true;
+    if (this.crtDisplay.isAnimating()) return true;
     return now - this.lastActiveAt < IDLE_AFTER_MS;
   }
 
@@ -1570,9 +1913,10 @@ export class DeskExperience {
     return this.cameraRig.isDeskDragging();
   }
 
-  /** 任何真实输入都标记一下，让渲染循环知道「该回 60 帧了」 */
+  /** 任何真实输入都标记一下，让渲染循环唤醒；450ms 后自动回到零功耗休眠 */
   private markActive = (): void => {
     this.lastActiveAt = performance.now();
+    this.requestRender(2);
   };
 
   /** 切到后台就停帧，回来再续上：后台页面不该继续烧 GPU */
@@ -1582,8 +1926,7 @@ export class DeskExperience {
       this.animId = 0;
     } else if (!this.animId) {
       this.clock.getDelta(); // 丢掉暂停期间累积的时间，避免回来时动画瞬移
-      this.lastFrameAt = 0;
-      this.shadowFramesLeft = 2;
+      this.requestShadowUpdate(2);
       this.animate();
     }
   };
@@ -1591,6 +1934,7 @@ export class DeskExperience {
   public dispose(): void {
     cancelAnimationFrame(this.animId);
     this.bloomPass?.dispose();
+    this.crtDisplay.dispose();
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('pointermove', this.markActive);
     window.removeEventListener('keydown', this.markActive);
@@ -1599,6 +1943,7 @@ export class DeskExperience {
     this.canvas.removeEventListener('pointermove', this.handlePointerMove);
     this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
     this.canvas.removeEventListener('pointerleave', this.handlePointerLeave);
+    this.canvas.removeEventListener('contextmenu', this.handleContextMenu);
     window.removeEventListener('pointerup', this.handlePointerUp);
     this.canvas.removeEventListener('wheel', this.handleWheel);
     this.calculator?.dispose();
@@ -1607,6 +1952,7 @@ export class DeskExperience {
     this.retroMouse?.dispose();
     this.retroMouse = null;
     this.tapeAudio.dispose();
+    this.ambientAudio.dispose();
     this.tapeDeck.dispose();
     this.cassetteRack?.dispose();
     this.cassetteRack = null;
@@ -1625,6 +1971,10 @@ export class DeskExperience {
       this.booksDecor.removeFromParent();
       this.booksDecor = null;
     }
+    this.deskLamp?.dispose();
+    this.deskLamp = null;
+    this.wallClock?.dispose();
+    this.wallClock = null;
     this.macClassic?.dispose();
     this.macClassic = null;
     this.renderer.dispose();

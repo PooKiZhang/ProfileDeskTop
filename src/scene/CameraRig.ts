@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { SITE_CONFIG } from '../config/siteConfig';
 
-export type CameraMode = 'desk' | 'window' | 'monitor' | 'calculator' | 'deck' | 'resume';
+export type CameraMode = 'desk' | 'monitor' | 'calculator' | 'deck' | 'resume' | 'floppies';
 
 interface OrbitLimits {
   minDist: number;
@@ -21,8 +21,6 @@ export class CameraRig {
   private readonly deskTarget = new THREE.Vector3(...SITE_CONFIG.camera.deskTarget);
   private readonly monitorPos = new THREE.Vector3(...SITE_CONFIG.camera.monitorPosition);
   private readonly monitorTarget = new THREE.Vector3(...SITE_CONFIG.camera.monitorTarget);
-  private readonly windowPos = new THREE.Vector3(...SITE_CONFIG.camera.windowPosition);
-  private readonly windowTarget = new THREE.Vector3(...SITE_CONFIG.camera.windowTarget);
   private readonly calcPos = new THREE.Vector3();
   private readonly calcTarget = new THREE.Vector3();
   private readonly deckPos = new THREE.Vector3();
@@ -31,6 +29,8 @@ export class CameraRig {
   private deckHalfWidth = 0.09;
   private readonly resumePos = new THREE.Vector3();
   private readonly resumeTarget = new THREE.Vector3();
+  private readonly floppiesPos = new THREE.Vector3();
+  private readonly floppiesTarget = new THREE.Vector3();
 
   private currentPos = new THREE.Vector3().copy(this.deskPos);
   private currentTarget = new THREE.Vector3().copy(this.deskTarget);
@@ -44,7 +44,6 @@ export class CameraRig {
   private targetFov = SITE_CONFIG.camera.deskFov;
   private transitionProgress = 1;
   private transitionDuration = 0.75;
-  private useWindowArc = false;
   private startPos = new THREE.Vector3().copy(this.deskPos);
   private startTarget = new THREE.Vector3().copy(this.deskTarget);
   private startFov = SITE_CONFIG.camera.deskFov;
@@ -56,14 +55,51 @@ export class CameraRig {
   private targetDeskPitch = 0;
   private deskZoom = 0; // 负值拉近向显示器，正值拉远看全屋
   private targetDeskZoom = 0;
-  private isDraggingDesk = false;
+
+  // 桌面预设机位的 ease-in-out 过渡（抽屉开合、左侧分区滚动时拥有丝滑的缓入缓出曲线）
+  private presetProgress = 1;
+  private presetDuration = 0.68;
+  private presetStartYaw = 0;
+  private presetStartPitch = 0;
+  private presetStartZoom = 0;
+
+  // 左侧抽屉压在全屏 3D 画布之上时，通过投影视口中心偏移让右侧露出的区域成为视觉中心，并以 ease-in-out 同步滑动
+  private viewportW = Math.max(1, window.innerWidth);
+  private viewportH = Math.max(1, window.innerHeight);
+  private currentShiftX = 0;
+  private currentShiftY = 0;
+  private startShiftX = 0;
+  private startShiftY = 0;
+  private targetShiftX = 0;
+  private targetShiftY = 0;
+  private shiftProgress = 1;
+  private shiftDuration = 0.64;
+
+  // Site 抽屉悬停某个项目卡片时：保持在 desk 模式下，平滑推近聚焦到桌面对应软盘（移开时再 ease-in-out 退回原桌面机位）
+  private deskPointFocused = false;
+  private focusProgress = 1;
+  private focusDuration = 0.56;
+  private readonly focusStartPos = new THREE.Vector3();
+  private readonly focusStartTarget = new THREE.Vector3();
+  private focusStartFov = SITE_CONFIG.camera.deskFov;
+  private readonly focusEndPos = new THREE.Vector3();
+  private readonly focusEndTarget = new THREE.Vector3();
+  private focusEndFov = 38;
+
+  // 电脑特写与磁带机特写下的环绕偏移
+  private monitorYaw = 0;
+  private targetMonitorYaw = 0;
+  private monitorPitch = 0;
+  private targetMonitorPitch = 0;
+
+  private deckYaw = 0;
+  private targetDeckYaw = 0;
+  private deckPitch = 0;
+  private targetDeckPitch = 0;
+
+  private isDraggingOrbit = false;
   private lastDragX = 0;
   private lastDragY = 0;
-
-  // 窗前小幅视角转动（始终保持在室内窗框视野内）
-  private windowYaw = 0;
-  private windowPitch = -0.06;
-  private isDraggingWindow = false;
 
   private onModeChange?: (mode: CameraMode) => void;
   private onTransitionSettled?: (mode: CameraMode) => void;
@@ -116,21 +152,12 @@ export class CameraRig {
       this.deskPos.copy(center).add(defaultOffset);
 
       this.monitorTarget.copy(center);
-      // 屏幕特写距离：0.57 → 0.44。屏幕在画面里的占比从约 54% 宽提到约 73% 宽，
-      // 菜单栏、窗口标题栏和内容都更清楚，再近就会把机壳和荧幕圆角挤进画面边缘
-      this.monitorPos.copy(center).addScaledVector(screenForward, 0.44);
+      // 屏幕特写距离：0.385m + 34° FOV，屏幕高度占视口 ~74%，完整贴近 CRT 屏幕与凹槽边框（对齐参考特写图）
+      this.monitorPos.copy(center).addScaledVector(screenForward, 0.385);
 
       if (this.mode === 'desk' && this.transitionProgress >= 1) {
         this.currentTarget.copy(this.deskTarget);
       }
-    }
-
-    const winMesh = root.getObjectByName('window_interactive');
-    if (winMesh) {
-      const box = new THREE.Box3().setFromObject(winMesh);
-      const winCenter = box.getCenter(new THREE.Vector3());
-      this.windowPos.set(winCenter.x, Math.min(1.48, winCenter.y - 0.05), winCenter.z + 0.41);
-      this.windowTarget.set(winCenter.x, winCenter.y - 0.14, winCenter.z - 2.2);
     }
   }
 
@@ -178,7 +205,94 @@ export class CameraRig {
   }
 
   public isSettled(): boolean {
-    return this.transitionProgress >= 1;
+    if (
+      this.transitionProgress < 1 ||
+      this.shiftProgress < 1 ||
+      this.presetProgress < 1 ||
+      this.focusProgress < 1
+    ) {
+      return false;
+    }
+    if (this.mode === 'desk') {
+      return (
+        Math.abs(this.targetDeskYaw - this.deskYaw) < 0.0008 &&
+        Math.abs(this.targetDeskPitch - this.deskPitch) < 0.0008 &&
+        Math.abs(this.targetDeskZoom - this.deskZoom) < 0.0008
+      );
+    }
+    if (this.mode === 'monitor') {
+      return (
+        Math.abs(this.targetMonitorYaw - this.monitorYaw) < 0.0008 &&
+        Math.abs(this.targetMonitorPitch - this.monitorPitch) < 0.0008
+      );
+    }
+    if (this.mode === 'deck') {
+      return (
+        Math.abs(this.targetDeckYaw - this.deckYaw) < 0.0008 &&
+        Math.abs(this.targetDeckPitch - this.deckPitch) < 0.0008
+      );
+    }
+    return true;
+  }
+
+  /** 桌面视角下是否已经滚轮拉到最近距离（继续往前滚即可自动无缝切入电脑特写） */
+  public isAtMinDeskZoom(): boolean {
+    if (this.mode !== 'desk') return false;
+    const baseDist = this.getBaseDistance();
+    const limits = this.getAdaptiveLimits(baseDist + this.targetDeskZoom);
+    return baseDist + this.targetDeskZoom <= limits.minDist + 0.015;
+  }
+
+  public setViewportSize(width: number, height: number): void {
+    this.viewportW = Math.max(1, width);
+    this.viewportH = Math.max(1, height);
+    this.setAspect(this.viewportW / this.viewportH);
+    this.applyCameraViewOffset();
+  }
+
+  /**
+   * 设置 3D 光学中心相对全屏中心向右/向下的像素偏移（抽屉压在左侧时向右偏移，收起抽屉时回到 0），
+   * 并用 cubic ease-in-out 平滑过渡，避免改变 canvas 尺寸产生跳变。
+   */
+  public setScreenCenterShift(shiftRightPx: number, shiftDownPx: number, animate = true, duration = 0.64): void {
+    if (!animate || this.reducedMotion) {
+      this.currentShiftX = shiftRightPx;
+      this.currentShiftY = shiftDownPx;
+      this.startShiftX = shiftRightPx;
+      this.startShiftY = shiftDownPx;
+      this.targetShiftX = shiftRightPx;
+      this.targetShiftY = shiftDownPx;
+      this.shiftProgress = 1;
+      this.applyCameraViewOffset();
+      return;
+    }
+    if (Math.abs(this.targetShiftX - shiftRightPx) < 0.5 && Math.abs(this.targetShiftY - shiftDownPx) < 0.5) {
+      return;
+    }
+    this.startShiftX = this.currentShiftX;
+    this.startShiftY = this.currentShiftY;
+    this.targetShiftX = shiftRightPx;
+    this.targetShiftY = shiftDownPx;
+    this.shiftDuration = duration;
+    this.shiftProgress = 0;
+  }
+
+  private applyCameraViewOffset(): void {
+    // 特写模式（电脑屏幕/磁带机/简历袋/计算器）始终全屏居中，不套抽屉偏移
+    if (this.mode !== 'desk' || (Math.abs(this.currentShiftX) < 0.25 && Math.abs(this.currentShiftY) < 0.25)) {
+      if (this.camera.view && this.camera.view.enabled) {
+        this.camera.clearViewOffset();
+      }
+      return;
+    }
+    this.camera.setViewOffset(
+      this.viewportW,
+      this.viewportH,
+      -this.currentShiftX,
+      -this.currentShiftY,
+      this.viewportW,
+      this.viewportH
+    );
   }
 
   public setAspect(aspect: number): void {
@@ -193,9 +307,9 @@ export class CameraRig {
       if (this.transitionProgress >= 1) this.camera.fov = this.targetFov;
     } else if (this.transitionProgress >= 1) {
       // 竖屏手机上保持横向视野不丢：按宽高比换算出更大的垂直 FOV，否则只能看到桌子中间一小块
-      this.targetFov = this.mode === 'desk' ? this.deskFov : SITE_CONFIG.camera.windowFov;
-      this.camera.fov = this.targetFov;
       if (this.mode === 'desk') {
+        this.targetFov = this.deskFov;
+        this.camera.fov = this.targetFov;
         this.targetDeskZoom = this.portraitZoom;
         this.deskZoom = this.portraitZoom;
       }
@@ -217,40 +331,64 @@ export class CameraRig {
 
   private getMonitorFov(): number {
     const distance = this.monitorPos.distanceTo(this.monitorTarget);
-    const halfWidth = this.monitorWidth * 0.59; // Leave room for the bezel and the nearer curve.
+    const halfWidth = this.monitorWidth * 0.62;
     const fitFov = THREE.MathUtils.radToDeg(2 * Math.atan(halfWidth / (distance * this.camera.aspect)));
     return Math.max(SITE_CONFIG.camera.monitorFov, fitFov);
   }
 
   public beginDeskDrag(clientX: number, clientY: number): void {
-    if (this.mode !== 'desk') return;
-    this.isDraggingDesk = true;
+    this.beginOrbitDrag(clientX, clientY);
+  }
+
+  public moveDeskDrag(clientX: number, clientY: number): void {
+    this.moveOrbitDrag(clientX, clientY);
+  }
+
+  public endDeskDrag(): void {
+    this.endOrbitDrag();
+  }
+
+  public isDeskDragging(): boolean {
+    return this.isDraggingOrbit;
+  }
+
+  public beginOrbitDrag(clientX: number, clientY: number): void {
+    if (this.mode !== 'desk' && this.mode !== 'monitor' && this.mode !== 'deck') return;
+    this.isDraggingOrbit = true;
     this.lastDragX = clientX;
     this.lastDragY = clientY;
   }
 
-  public moveDeskDrag(clientX: number, clientY: number): void {
-    if (!this.isDraggingDesk || this.mode !== 'desk') return;
+  public moveOrbitDrag(clientX: number, clientY: number): void {
+    if (!this.isDraggingOrbit) return;
     const dx = clientX - this.lastDragX;
     const dy = clientY - this.lastDragY;
     this.lastDragX = clientX;
     this.lastDragY = clientY;
 
-    // 灵敏度随视距微调：近距离更细腻，远距离顺畅跟手
-    const dist = this.getBaseDistance() + this.targetDeskZoom;
-    const sensScale = THREE.MathUtils.lerp(0.85, 1.05, THREE.MathUtils.clamp((dist - 0.76) / 2.1, 0, 1));
-
-    this.targetDeskYaw -= dx * 0.0019 * sensScale;
-    this.targetDeskPitch += dy * 0.0015 * sensScale;
-    this.clampTargetsToCurrentDistance();
+    if (this.mode === 'desk') {
+      if (this.deskPointFocused) this.clearDeskPointFocus(0.35);
+      this.presetProgress = 1;
+      const dist = this.getBaseDistance() + this.targetDeskZoom;
+      const sensScale = THREE.MathUtils.lerp(0.85, 1.05, THREE.MathUtils.clamp((dist - 0.76) / 2.1, 0, 1));
+      this.targetDeskYaw -= dx * 0.0019 * sensScale;
+      this.targetDeskPitch += dy * 0.0015 * sensScale;
+      this.clampTargetsToCurrentDistance();
+    } else if (this.mode === 'monitor') {
+      this.targetMonitorYaw = THREE.MathUtils.clamp(this.targetMonitorYaw - dx * 0.0016, -0.34, 0.34);
+      this.targetMonitorPitch = THREE.MathUtils.clamp(this.targetMonitorPitch + dy * 0.0013, -0.2, 0.24);
+    } else if (this.mode === 'deck') {
+      this.targetDeckYaw = THREE.MathUtils.clamp(this.targetDeckYaw - dx * 0.0024, -0.72, 0.72);
+      this.targetDeckPitch = THREE.MathUtils.clamp(this.targetDeckPitch + dy * 0.0018, -0.22, 0.34);
+    }
   }
 
-  public endDeskDrag(): void {
-    this.isDraggingDesk = false;
+  public endOrbitDrag(): void {
+    this.isDraggingOrbit = false;
   }
 
-  public isDeskDragging(): boolean {
-    return this.isDraggingDesk;
+  public isOrbitDragging(): boolean {
+    return this.isDraggingOrbit;
   }
 
   /**
@@ -258,50 +396,73 @@ export class CameraRig {
    */
   public zoomDeskBy(deltaY: number): void {
     if (this.mode !== 'desk') return;
+    if (this.deskPointFocused) this.clearDeskPointFocus(0.35);
+    this.presetProgress = 1;
     this.targetDeskZoom += deltaY * 0.0011;
     this.clampTargetsToCurrentDistance();
   }
 
-  public beginWindowDrag(clientX: number, clientY: number): void {
-    if (this.mode !== 'window') return;
-    this.isDraggingWindow = true;
-    this.lastDragX = clientX;
-    this.lastDragY = clientY;
+  /**
+   * 在保持 desk 模式与抽屉偏移的前提下，把右侧 3D 镜头推近聚焦到某件小物件（如悬停项目对应的软盘）
+   */
+  public focusDeskPoint(pos: THREE.Vector3, target: THREE.Vector3, fov = 38, duration = 0.56): void {
+    if (this.mode !== 'desk') return;
+    if (
+      this.deskPointFocused &&
+      this.focusEndPos.distanceToSquared(pos) < 1e-6 &&
+      this.focusEndTarget.distanceToSquared(target) < 1e-6 &&
+      Math.abs(this.focusEndFov - fov) < 0.05
+    ) {
+      return;
+    }
+    this.focusStartPos.copy(this.currentPos);
+    this.focusStartTarget.copy(this.currentTarget);
+    this.focusStartFov = this.camera.fov;
+    this.focusEndPos.copy(pos);
+    this.focusEndTarget.copy(target);
+    this.focusEndFov = fov;
+    this.deskPointFocused = true;
+    this.focusDuration = this.reducedMotion ? 0.001 : duration;
+    this.focusProgress = 0;
   }
 
-  public moveWindowDrag(clientX: number, clientY: number): void {
-    if (!this.isDraggingWindow || this.mode !== 'window') return;
-    const dx = clientX - this.lastDragX;
-    const dy = clientY - this.lastDragY;
-    this.lastDragX = clientX;
-    this.lastDragY = clientY;
-
-    this.windowYaw = THREE.MathUtils.clamp(this.windowYaw - dx * 0.0022, -0.44, 0.44);
-    this.windowPitch = THREE.MathUtils.clamp(this.windowPitch - dy * 0.0020, -0.34, 0.14);
+  /** 结束小物件聚焦，用 ease-in-out 平滑退回当前桌面环绕机位 */
+  public clearDeskPointFocus(duration = 0.62): void {
+    if (!this.deskPointFocused) return;
+    this.deskPointFocused = false;
+    this.focusStartPos.copy(this.currentPos);
+    this.focusStartTarget.copy(this.currentTarget);
+    this.focusStartFov = this.camera.fov;
+    this.focusDuration = this.reducedMotion ? 0.001 : duration;
+    this.focusProgress = 0;
   }
 
-  public endWindowDrag(): void {
-    this.isDraggingWindow = false;
-  }
-
-  public goToWindow(): void {
-    if (this.mode === 'window') return;
-    this.mode = 'window';
-    this.isDraggingDesk = false;
-    this.windowYaw = 0;
-    this.windowPitch = -0.06;
-    this.useWindowArc = true;
-    this.startTransition(this.windowPos, this.windowTarget, SITE_CONFIG.camera.windowFov, 0.92);
-    this.onModeChange?.('window');
+  /** Site 浏览模式滚动/抽屉切换联动：使用 ease-in-out 平滑转向对应桌面的物件区域 */
+  public setDeskViewPreset(yaw: number, pitch: number, zoom: number, animate = true, duration = 0.68): void {
+    if (this.mode !== 'desk') return;
+    this.targetDeskYaw = yaw;
+    this.targetDeskPitch = pitch;
+    this.targetDeskZoom = zoom;
+    this.clampTargetsToCurrentDistance();
+    if (!animate || this.reducedMotion) {
+      this.deskYaw = this.targetDeskYaw;
+      this.deskPitch = this.targetDeskPitch;
+      this.deskZoom = this.targetDeskZoom;
+      this.presetProgress = 1;
+      return;
+    }
+    this.presetStartYaw = this.deskYaw;
+    this.presetStartPitch = this.deskPitch;
+    this.presetStartZoom = this.deskZoom;
+    this.presetDuration = duration;
+    this.presetProgress = 0;
   }
 
   /** 计算器特写：机位由调用方按计算器的世界坐标算好传进来 */
   public goToCalculator(pos: THREE.Vector3, target: THREE.Vector3, fov: number, duration = 0.8): void {
     if (this.mode === 'calculator') return;
     this.mode = 'calculator';
-    this.isDraggingDesk = false;
-    this.isDraggingWindow = false;
-    this.useWindowArc = false;
+    this.isDraggingOrbit = false;
     this.calcPos.copy(pos);
     this.calcTarget.copy(target);
     this.startTransition(pos, target, fov, duration);
@@ -315,9 +476,11 @@ export class CameraRig {
   public goToDeck(pos: THREE.Vector3, target: THREE.Vector3, halfWidth: number, duration = 0.85): void {
     if (this.mode === 'deck') return;
     this.mode = 'deck';
-    this.isDraggingDesk = false;
-    this.isDraggingWindow = false;
-    this.useWindowArc = false;
+    this.isDraggingOrbit = false;
+    this.deckYaw = 0;
+    this.targetDeckYaw = 0;
+    this.deckPitch = 0;
+    this.targetDeckPitch = 0;
     this.deckPos.copy(pos);
     this.deckTarget.copy(target);
     this.deckHalfWidth = halfWidth;
@@ -336,40 +499,62 @@ export class CameraRig {
   public goToMonitor(): void {
     if (this.mode === 'monitor') return;
     this.mode = 'monitor';
-    this.isDraggingDesk = false;
-    this.isDraggingWindow = false;
-    this.useWindowArc = false;
+    this.isDraggingOrbit = false;
+    this.monitorYaw = 0;
+    this.targetMonitorYaw = 0;
+    this.monitorPitch = 0;
+    this.targetMonitorPitch = 0;
     this.startTransition(this.monitorPos, this.monitorTarget, this.getMonitorFov(), 0.68);
     this.onModeChange?.('monitor');
+  }
+
+  /** 软盘收纳盒第二阶段特写：同时近景容纳右侧分格软盘盒与左侧麦金塔屏幕/软驱口 */
+  public goToFloppies(pos: THREE.Vector3, target: THREE.Vector3, fov: number, duration = 0.68): void {
+    if (this.mode === 'floppies') return;
+    this.mode = 'floppies';
+    this.isDraggingOrbit = false;
+    this.deskPointFocused = false;
+    this.focusProgress = 1;
+    this.floppiesPos.copy(pos);
+    this.floppiesTarget.copy(target);
+    this.startTransition(pos, target, fov, duration);
+    this.onModeChange?.('floppies');
   }
 
   /** 档案袋特写：机位由调用方按纸张大小算好传进来 */
   public goToResume(pos: THREE.Vector3, target: THREE.Vector3, fov: number, duration = 0.72): void {
     if (this.mode === 'resume') return;
     this.mode = 'resume';
-    this.isDraggingDesk = false;
-    this.isDraggingWindow = false;
-    this.useWindowArc = false;
+    this.isDraggingOrbit = false;
     this.resumePos.copy(pos);
     this.resumeTarget.copy(target);
     this.startTransition(pos, target, fov, duration);
     this.onModeChange?.('resume');
   }
 
-  public returnToDesk(): void {
+  public returnToDesk(fromWheel = false): void {
     if (this.mode === 'desk') return;
-    const prev = this.mode;
     this.mode = 'desk';
-    this.isDraggingWindow = false;
-    this.isDraggingDesk = false;
-    this.useWindowArc = prev === 'window';
+    this.isDraggingOrbit = false;
     this.targetDeskYaw = 0;
     this.targetDeskPitch = 0;
-    this.targetDeskZoom = this.portraitZoom;
     this.deskYaw = 0;
     this.deskPitch = 0;
-    this.deskZoom = this.portraitZoom;
-    this.startTransition(this.deskPos, this.deskTarget, this.deskFov, 0.72);
+    if (fromWheel) {
+      // 从电脑特写用滚轮拉远退回桌面：落在靠近显示器的平滑衔接点，而不是一下子跳回最远
+      const baseDist = this.getBaseDistance();
+      const nearZoom = THREE.MathUtils.clamp(0.70 - baseDist, 0.55 - baseDist, 0);
+      this.targetDeskZoom = nearZoom;
+      this.deskZoom = nearZoom;
+      const offset = new THREE.Vector3().subVectors(this.deskPos, this.deskTarget);
+      const len = offset.length();
+      const targetPos = this.deskTarget.clone().addScaledVector(offset, (baseDist + nearZoom) / Math.max(0.001, len));
+      this.startTransition(targetPos, this.deskTarget, this.deskFov, 0.52);
+    } else {
+      this.targetDeskZoom = this.portraitZoom;
+      this.deskZoom = this.portraitZoom;
+      this.startTransition(this.deskPos, this.deskTarget, this.deskFov, 0.72);
+    }
     this.onModeChange?.('desk');
   }
 
@@ -385,18 +570,23 @@ export class CameraRig {
   }
 
   public update(dt: number): void {
+    if (this.shiftProgress < 1) {
+      this.shiftProgress = Math.min(1, this.shiftProgress + dt / Math.max(0.001, this.shiftDuration));
+      const st = easeInOutCubic(this.shiftProgress);
+      this.currentShiftX = THREE.MathUtils.lerp(this.startShiftX, this.targetShiftX, st);
+      this.currentShiftY = THREE.MathUtils.lerp(this.startShiftY, this.targetShiftY, st);
+      this.applyCameraViewOffset();
+    }
+
     if (this.transitionProgress < 1) {
       this.transitionProgress = Math.min(1, this.transitionProgress + dt / this.transitionDuration);
       const t = easeInOutCubic(this.transitionProgress);
 
       this.currentPos.lerpVectors(this.startPos, this.targetPos, t);
-      if (this.useWindowArc) {
-        this.currentPos.y += Math.sin(t * Math.PI) * 0.07;
-        this.currentPos.x += Math.sin(t * Math.PI) * 0.14;
-      }
 
       this.currentTarget.lerpVectors(this.startTarget, this.targetLook, t);
       this.camera.fov = THREE.MathUtils.lerp(this.startFov, this.targetFov, t);
+      this.applyCameraViewOffset();
       this.camera.updateProjectionMatrix();
 
       if (this.transitionProgress >= 1) {
@@ -405,11 +595,19 @@ export class CameraRig {
     } else if (this.mode === 'desk') {
       this.clampTargetsToCurrentDistance();
 
-      // 平滑阻尼追踪拖拽偏航、俯仰与滚轮缩放
-      const smooth = Math.min(1, dt * 9);
-      this.deskYaw = THREE.MathUtils.lerp(this.deskYaw, this.targetDeskYaw, smooth);
-      this.deskPitch = THREE.MathUtils.lerp(this.deskPitch, this.targetDeskPitch, smooth);
-      this.deskZoom = THREE.MathUtils.lerp(this.deskZoom, this.targetDeskZoom, smooth);
+      if (this.presetProgress < 1) {
+        this.presetProgress = Math.min(1, this.presetProgress + dt / Math.max(0.001, this.presetDuration));
+        const pt = easeInOutCubic(this.presetProgress);
+        this.deskYaw = THREE.MathUtils.lerp(this.presetStartYaw, this.targetDeskYaw, pt);
+        this.deskPitch = THREE.MathUtils.lerp(this.presetStartPitch, this.targetDeskPitch, pt);
+        this.deskZoom = THREE.MathUtils.lerp(this.presetStartZoom, this.targetDeskZoom, pt);
+      } else {
+        // 平滑阻尼追踪手动拖拽偏航、俯仰与滚轮缩放
+        const smooth = Math.min(1, dt * 9);
+        this.deskYaw = THREE.MathUtils.lerp(this.deskYaw, this.targetDeskYaw, smooth);
+        this.deskPitch = THREE.MathUtils.lerp(this.deskPitch, this.targetDeskPitch, smooth);
+        this.deskZoom = THREE.MathUtils.lerp(this.deskZoom, this.targetDeskZoom, smooth);
+      }
 
       // 严格以 CRT 显示器中心 deskTarget 为球面环绕枢轴
       const baseOffset = new THREE.Vector3().subVectors(this.deskPos, this.deskTarget);
@@ -433,32 +631,82 @@ export class CameraRig {
       const safeX = THREE.MathUtils.clamp(rawX, minRoomX, maxRoomX);
       const safeY = THREE.MathUtils.clamp(rawY, minRoomY, 2.48);
       const safeZ = THREE.MathUtils.clamp(rawZ, -0.62, 3.15);
+      const orbitPos = new THREE.Vector3(safeX, safeY, safeZ);
 
-      this.currentPos.set(safeX, safeY, safeZ);
-      this.currentTarget.lerp(this.deskTarget, Math.min(1, dt * 8));
+      if (this.deskPointFocused) {
+        if (this.focusProgress < 1) {
+          this.focusProgress = Math.min(1, this.focusProgress + dt / Math.max(0.001, this.focusDuration));
+        }
+        const ft = easeInOutCubic(this.focusProgress);
+        this.currentPos.lerpVectors(this.focusStartPos, this.focusEndPos, ft);
+        this.currentTarget.lerpVectors(this.focusStartTarget, this.focusEndTarget, ft);
+        this.camera.fov = THREE.MathUtils.lerp(this.focusStartFov, this.focusEndFov, ft);
+        this.applyCameraViewOffset();
+        this.camera.updateProjectionMatrix();
+      } else if (this.focusProgress < 1) {
+        this.focusProgress = Math.min(1, this.focusProgress + dt / Math.max(0.001, this.focusDuration));
+        const ft = easeInOutCubic(this.focusProgress);
+        this.currentPos.lerpVectors(this.focusStartPos, orbitPos, ft);
+        this.currentTarget.lerpVectors(this.focusStartTarget, this.deskTarget, ft);
+        this.camera.fov = THREE.MathUtils.lerp(this.focusStartFov, this.deskFov, ft);
+        this.applyCameraViewOffset();
+        this.camera.updateProjectionMatrix();
+      } else {
+        this.currentPos.copy(orbitPos);
+        this.currentTarget.lerp(this.deskTarget, Math.min(1, dt * 8));
+        if (Math.abs(this.camera.fov - this.deskFov) > 0.01) {
+          this.camera.fov = this.deskFov;
+          this.applyCameraViewOffset();
+          this.camera.updateProjectionMatrix();
+        }
+      }
     } else if (this.mode === 'monitor') {
-      this.currentPos.lerp(this.monitorPos, Math.min(1, dt * 7));
-      this.currentTarget.lerp(this.monitorTarget, Math.min(1, dt * 7));
+      const smooth = Math.min(1, dt * 10);
+      this.monitorYaw = THREE.MathUtils.lerp(this.monitorYaw, this.targetMonitorYaw, smooth);
+      this.monitorPitch = THREE.MathUtils.lerp(this.monitorPitch, this.targetMonitorPitch, smooth);
+      const orbitPos = this.computeOrbitAround(this.monitorPos, this.monitorTarget, this.monitorYaw, this.monitorPitch, 0.84);
+      this.currentPos.lerp(orbitPos, Math.min(1, dt * 11));
+      this.currentTarget.lerp(this.monitorTarget, Math.min(1, dt * 9));
     } else if (this.mode === 'calculator') {
       this.currentPos.lerp(this.calcPos, Math.min(1, dt * 7));
       this.currentTarget.lerp(this.calcTarget, Math.min(1, dt * 7));
     } else if (this.mode === 'deck') {
-      this.currentPos.lerp(this.deckPos, Math.min(1, dt * 7));
-      this.currentTarget.lerp(this.deckTarget, Math.min(1, dt * 7));
+      const smooth = Math.min(1, dt * 10);
+      this.deckYaw = THREE.MathUtils.lerp(this.deckYaw, this.targetDeckYaw, smooth);
+      this.deckPitch = THREE.MathUtils.lerp(this.deckPitch, this.targetDeckPitch, smooth);
+      const orbitPos = this.computeOrbitAround(this.deckPos, this.deckTarget, this.deckYaw, this.deckPitch, 0.81);
+      this.currentPos.lerp(orbitPos, Math.min(1, dt * 11));
+      this.currentTarget.lerp(this.deckTarget, Math.min(1, dt * 9));
     } else if (this.mode === 'resume') {
       this.currentPos.lerp(this.resumePos, Math.min(1, dt * 7));
       this.currentTarget.lerp(this.resumeTarget, Math.min(1, dt * 7));
-    } else if (this.mode === 'window') {
-      this.currentPos.lerp(this.windowPos, Math.min(1, dt * 6));
-      const radius = 2.4;
-      const lookX = this.windowPos.x + Math.sin(this.windowYaw) * radius;
-      const lookY = this.windowPos.y + Math.sin(this.windowPitch) * radius;
-      const lookZ = this.windowPos.z - Math.cos(this.windowYaw) * Math.cos(this.windowPitch) * radius;
-      this.currentTarget.lerp(new THREE.Vector3(lookX, lookY, lookZ), Math.min(1, dt * 8));
+    } else if (this.mode === 'floppies') {
+      this.currentPos.lerp(this.floppiesPos, Math.min(1, dt * 8));
+      this.currentTarget.lerp(this.floppiesTarget, Math.min(1, dt * 8));
     }
 
     this.camera.position.copy(this.currentPos);
     this.camera.lookAt(this.currentTarget);
+  }
+
+  /** 以 target 为球心，从基准机位 basePos 出发叠加 yaw/pitch 环绕角，并保证不穿进桌面下方 */
+  private computeOrbitAround(
+    basePos: THREE.Vector3,
+    target: THREE.Vector3,
+    yawOffset: number,
+    pitchOffset: number,
+    minY: number
+  ): THREE.Vector3 {
+    const offset = new THREE.Vector3().subVectors(basePos, target);
+    const dist = Math.max(0.05, offset.length());
+    const baseElev = Math.asin(THREE.MathUtils.clamp(offset.y / dist, -0.98, 0.98));
+    const baseAzim = Math.atan2(offset.x, offset.z);
+    const elev = THREE.MathUtils.clamp(baseElev + pitchOffset, -0.35, 1.15);
+    const yaw = baseAzim + yawOffset;
+    const x = target.x + Math.sin(yaw) * Math.cos(elev) * dist;
+    const y = Math.max(minY, target.y + Math.sin(elev) * dist);
+    const z = target.z + Math.cos(yaw) * Math.cos(elev) * dist;
+    return new THREE.Vector3(x, y, z);
   }
 }
 

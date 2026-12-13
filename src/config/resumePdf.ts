@@ -29,6 +29,61 @@ export function loadResumePdf(url: string): Promise<HTMLCanvasElement[]> {
   return job;
 }
 
+const genericPdfCache = new Map<string, Promise<HTMLCanvasElement[]>>();
+
+/** 通用 PDF 渲染：给麦金塔屏内浏览器用，支持逐页流式回调（首屏第一页秒出，大体积多页作品集 PDF 无需等全部渲染完） */
+export function loadPdfCanvases(
+  url: string,
+  maxPages = 80,
+  targetWidth = 1120,
+  onProgress?: (pages: HTMLCanvasElement[], totalPages: number) => void
+): Promise<HTMLCanvasElement[]> {
+  const key = `${url}#${maxPages}#${targetWidth}`;
+  const hit = genericPdfCache.get(key);
+  if (hit) {
+    if (onProgress) {
+      void hit.then((pages) => {
+        if (pages.length > 0) onProgress(pages, pages.length);
+      });
+    }
+    return hit;
+  }
+  const job = (async () => {
+    const doc = await pdfjs.getDocument({ url }).promise;
+    const count = Math.min(doc.numPages, maxPages);
+    const pages: HTMLCanvasElement[] = [];
+    for (let n = 1; n <= count; n += 1) {
+      const page = await doc.getPage(n);
+      const base = page.getViewport({ scale: 1 });
+      const scale = targetWidth / Math.max(1, base.width);
+      const viewport = page.getViewport({ scale });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(viewport.width);
+      canvas.height = Math.round(viewport.height);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return pages;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvasContext: ctx, viewport }).promise;
+      page.cleanup();
+      pages.push(canvas);
+      if (onProgress && (n <= 3 || n % 2 === 0 || n === count)) {
+        onProgress(pages, count);
+      }
+      // 让出主线程一帧，保证用户已经可以流畅滚动阅读前面渲染好的页面
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+    }
+    void doc.destroy();
+    return pages;
+  })().catch((err) => {
+    console.warn('[crt-pdf] PDF 渲染失败', err);
+    genericPdfCache.delete(key);
+    return [];
+  });
+  genericPdfCache.set(key, job);
+  return job;
+}
+
 async function render(url: string): Promise<HTMLCanvasElement[]> {
   const doc = await pdfjs.getDocument({ url }).promise;
   const count = Math.min(doc.numPages, MAX_PAGES);

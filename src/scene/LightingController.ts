@@ -64,13 +64,10 @@ export class LightingController {
     this.lampDeskBounce.position.set(-0.78, 0.83, -0.85);
     scene.add(this.lampDeskBounce);
 
-    // 4. 右侧阅读角暖光落地灯
+    // 4. 右侧阅读角暖光落地灯（点光源六面立方体阴影开销极大，角落落地灯不开启阴影以大幅降耗）
     this.floorLampLight = new THREE.PointLight(0xffa94c, 6.2, 5.2, 1.35);
     this.floorLampLight.position.set(1.80, 1.44, 0.94);
-    this.floorLampLight.castShadow = true;
-    this.floorLampLight.shadow.mapSize.set(512, 512);
-    this.floorLampLight.shadow.camera.near = 0.08;
-    this.floorLampLight.shadow.bias = -0.0006;
+    this.floorLampLight.castShadow = false;
     scene.add(this.floorLampLight);
   }
 

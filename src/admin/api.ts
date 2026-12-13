@@ -1,4 +1,13 @@
-import type { CatalogResponse, RemoteFloppy, RemoteResume, RemoteTape, UploadKind } from '../types/catalog';
+import type {
+  CatalogResponse,
+  DesktopNode,
+  RemoteAmbientTrack,
+  RemoteFloppy,
+  RemoteResume,
+  RemoteTape,
+  SiteProfile,
+  UploadKind,
+} from '../types/catalog';
 
 /** 后台页面的接口客户端：所有写操作都带 X-Desk-Admin 头，服务端据此挡住跨站请求 */
 
@@ -54,6 +63,9 @@ export const api = {
     request<{ resume: RemoteResume }>('/api/admin/resume', { method: 'PUT', body: JSON.stringify(input) }),
   resetResume: () => request<{ resume: null }>('/api/admin/resume/reset', { method: 'POST' }),
 
+  saveProfile: (input: SiteProfile) =>
+    request<{ profile: SiteProfile }>('/api/admin/profile', { method: 'PUT', body: JSON.stringify(input) }),
+
   createTape: (input: Partial<RemoteTape>) => item<RemoteTape>('/api/admin/tapes', 'POST', input),
   updateTape: (id: string, input: Partial<RemoteTape>) =>
     item<RemoteTape>(`/api/admin/tapes/${id}`, 'PUT', input),
@@ -65,14 +77,33 @@ export const api = {
     item<RemoteFloppy>(`/api/admin/floppies/${id}`, 'PUT', input),
   deleteFloppy: (id: string) => request<{ ok: boolean }>(`/api/admin/floppies/${id}`, { method: 'DELETE' }),
 
-  reorder: (kind: 'tapes' | 'floppies', ids: string[]) =>
+  createDesktopFile: (input: Partial<DesktopNode>) =>
+    item<DesktopNode>('/api/admin/desktop-files', 'POST', input),
+  updateDesktopFile: (id: string, input: Partial<DesktopNode>) =>
+    item<DesktopNode>(`/api/admin/desktop-files/${id}`, 'PUT', input),
+  deleteDesktopFile: (id: string) =>
+    request<{ ok: boolean }>(`/api/admin/desktop-files/${id}`, { method: 'DELETE' }),
+
+  createAmbientTrack: (input: Partial<RemoteAmbientTrack>) =>
+    item<RemoteAmbientTrack>('/api/admin/ambient-tracks', 'POST', input),
+  updateAmbientTrack: (id: string, input: Partial<RemoteAmbientTrack>) =>
+    item<RemoteAmbientTrack>(`/api/admin/ambient-tracks/${id}`, 'PUT', input),
+  deleteAmbientTrack: (id: string) =>
+    request<{ ok: boolean }>(`/api/admin/ambient-tracks/${id}`, { method: 'DELETE' }),
+
+  reorder: (kind: 'tapes' | 'floppies' | 'desktopFiles', ids: string[]) =>
     request<{ items: unknown[] }>('/api/admin/reorder', {
       method: 'POST',
       body: JSON.stringify({ kind, ids }),
     }),
 
-  /** 上传一个文件（请求体就是文件本身）；返回它的站内地址 */
-  upload(kind: UploadKind, blob: Blob, filename: string, onProgress?: (ratio: number) => void): Promise<string> {
+  /** 上传一个文件并拿到完整元信息（地址 + 嗅探到的真实类型） */
+  uploadFile(
+    kind: UploadKind,
+    blob: Blob,
+    filename: string,
+    onProgress?: (ratio: number) => void
+  ): Promise<{ url: string; group?: string; ext?: string; bytes?: number }> {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open('PUT', `/api/admin/upload?kind=${kind}&filename=${encodeURIComponent(filename)}`);
@@ -87,11 +118,25 @@ export const api = {
         } catch {
           // 不是 JSON：按状态码报错
         }
-        if (xhr.status >= 200 && xhr.status < 300 && typeof data.url === 'string') resolve(data.url);
-        else reject(new ApiError(xhr.status, String(data.error ?? `上传失败（${xhr.status}）`)));
+        if (xhr.status >= 200 && xhr.status < 300 && typeof data.url === 'string') {
+          resolve({
+            url: data.url,
+            group: typeof data.group === 'string' ? data.group : undefined,
+            ext: typeof data.ext === 'string' ? data.ext : undefined,
+            bytes: typeof data.bytes === 'number' ? data.bytes : undefined,
+          });
+        } else {
+          reject(new ApiError(xhr.status, String(data.error ?? `上传失败（${xhr.status}）`)));
+        }
       };
       xhr.onerror = () => reject(new ApiError(0, '网络错误，上传失败'));
       xhr.send(blob);
     });
+  },
+
+  /** 上传一个文件（请求体就是文件本身）；返回它的站内地址 */
+  async upload(kind: UploadKind, blob: Blob, filename: string, onProgress?: (ratio: number) => void): Promise<string> {
+    const res = await api.uploadFile(kind, blob, filename, onProgress);
+    return res.url;
   },
 };

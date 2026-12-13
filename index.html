@@ -23,13 +23,33 @@
     <div id="app">
       <canvas id="scene-canvas" aria-label="三楼窗前的书桌 3D 互动场景"></canvas>
 
-      <!-- 首屏载入遮罩 -->
-      <div id="loading-overlay" class="loading-overlay" role="status" aria-live="polite">
-        <div class="loading-card">
-          <p class="loading-title">三楼窗前的书桌</p>
-          <p class="loading-sub" id="loading-status">正在布置书桌与午后光线…</p>
-          <div class="loading-bar-track">
-            <div class="loading-bar-fill" id="loading-bar"></div>
+      <!-- 首屏载入遮罩：书桌静帧底图 + 麦金塔屏幕内复古蓝屏进度条 + 声音开关 + 闪烁点击进入 -->
+      <div id="loading-overlay" class="loading-overlay" role="dialog" aria-modal="true" aria-label="载入三楼窗前的书桌">
+        <div class="loading-stage">
+          <img class="loading-bg-img" src="/images/desk-loading-bg.jpg" alt="" />
+          <div class="loading-crt" id="loading-crt">
+            <div class="loading-crt-scanlines" aria-hidden="true"></div>
+            <div class="loading-crt-top">
+              <span class="loading-crt-mode" id="loading-mode">▶▶ LOADING</span>
+              <span class="loading-crt-ch">CH 00</span>
+            </div>
+            <div class="loading-crt-mid">
+              <div class="loading-crt-enter" id="loading-enter-prompt" hidden>点击进入桌面</div>
+              <div class="loading-crt-progress">
+                <div class="loading-crt-blocks" aria-hidden="true">
+                  <div class="loading-crt-blocks-fill" id="loading-bar"></div>
+                </div>
+                <span class="loading-crt-pct" id="loading-pct">0%</span>
+              </div>
+              <p class="loading-crt-status" id="loading-status">正在布置书桌与夜色光线…</p>
+            </div>
+            <div class="loading-crt-sound" id="loading-sound-box" hidden>
+              <span class="loading-sound-label">SOUND</span>
+              <div class="loading-sound-opts" role="radiogroup" aria-label="进入后声音开关">
+                <button type="button" class="loading-sound-opt is-active" data-load-sound="on" role="radio" aria-checked="true">ON</button>
+                <button type="button" class="loading-sound-opt" data-load-sound="off" role="radio" aria-checked="false">OFF</button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -98,11 +118,6 @@
         <button type="button" id="return-desk-btn" class="return-btn" hidden>
           ← 返回桌面 <kbd>Esc</kbd>
         </button>
-      </div>
-
-      <!-- 窗前视角微提示 -->
-      <div id="window-hint" class="window-hint" hidden>
-        拖动画面可小幅左右环顾与俯瞰花田
       </div>
 
       <!-- 档案袋特写提示 -->

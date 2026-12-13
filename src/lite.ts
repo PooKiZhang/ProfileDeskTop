@@ -1,4 +1,4 @@
-import { BUILTIN_PROJECTS, type ProjectItem } from './config/projects';
+import type { ProjectItem } from './config/projects';
 import { getProjects, loadCatalog } from './config/catalog';
 import { PROFILE } from './config/profile';
 import { SITE_CONFIG } from './config/siteConfig';
@@ -182,10 +182,9 @@ function render(): void {
   root.appendChild(renderCalculator());
 }
 
-// 先用内置内容渲染（不等后台，弱网也不会白屏）；后台目录拉回来后如果有新增的软盘，再整页重画一次
+// 先用内置内容渲染（不等后台，弱网也不会白屏）；后台目录拉回来后整页同步一次
 render();
 void loadCatalog().then(() => {
-  if (getProjects().length === BUILTIN_PROJECTS.length) return;
   root.replaceChildren();
   render();
 });

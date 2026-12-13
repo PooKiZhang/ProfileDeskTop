@@ -795,10 +795,20 @@ export class CassetteRack {
     this.stepLidSequence();
   }
 
-  /** 换带动作是不是还在进行（仓门在动、磁带在飞、等着装带）：这时候画面不能降帧、阴影要跟着重算 */
+  /** 换带或摊开/收拢动作是不是还在进行：这时候画面不能降帧、阴影要跟着重算 */
   public isBusy(): boolean {
     if (this.pendingInsert !== null || this.lidHold > 0 || this.deck.isLidMoving()) return true;
-    return this.cassettes.some((c) => c.state === 'flying-in' || c.state === 'flying-out');
+    for (const c of this.cassettes) {
+      if (c.state === 'flying-in' || c.state === 'flying-out') return true;
+      if (c.state === 'slot') {
+        const targetSpread = this.boxes[c.box]?.hover ? 1 : 0;
+        const targetPop = this.hoverIndex === c.index ? 1 : 0;
+        if (Math.abs(c.spread - targetSpread) > 0.012 || Math.abs(c.pop - targetPop) > 0.012) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   public dispose(): void {

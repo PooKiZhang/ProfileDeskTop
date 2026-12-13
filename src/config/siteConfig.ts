@@ -2,12 +2,12 @@ export interface InteractiveTargetMeta {
   id: string;
   label: string;
   action:
-    | 'window'
     | 'lamp'
     | 'floor_lamp'
     | 'computer'
     | 'power'
     | 'tape'
+    | 'floppy_box'
     | 'resume'
     | 'mail'
     | 'cassette'
@@ -34,18 +34,13 @@ export const INTERACTIVE_META: Record<string, InteractiveTargetMeta> = {
   },
   cassette_player: {
     id: 'cassette_player',
-    label: '靠近看看这台磁带机',
+    label: '磁带音乐机 · 点击走近挑选磁带',
     action: 'deck',
   },
   decor_pen_holder: {
     id: 'decor_pen_holder',
     label: '碰一下笔筒',
     action: 'penholder',
-  },
-  window_interactive: {
-    id: 'window_interactive',
-    label: '到窗前看看',
-    action: 'window',
   },
   lamp_switch: {
     id: 'lamp_switch',
@@ -162,17 +157,13 @@ export const SITE_CONFIG = {
   title: '三楼窗前的书桌',
   defaultLampOn: true,
   camera: {
-    // 以垫高在卧式主机上方的复古 CRT 显示器为镜头运动中心（高度 y ≈ 1.13m），拉近至舒适桌前主视角
-    deskPosition: [-0.787, 1.240, 0.188] as [number, number, number],
+    // 以麦金塔 CRT 显示器为镜头中心，默认机位正面对电脑（x 与 deskTarget 对齐）
+    deskPosition: [-0.45, 1.24, 0.24] as [number, number, number],
     deskTarget: [-0.45, 1.13, -0.90] as [number, number, number],
     deskFov: 45,
     // 推近复古电脑大显示器正前方：显示器位于 (-0.45, 1.13, -0.90)
     monitorPosition: [-0.45, 1.13, -0.33] as [number, number, number],
     monitorTarget: [-0.45, 1.13, -0.90] as [number, number, number],
-    monitorFov: 38,
-    // 走到三楼对开大窗前（停在玻璃内侧 z = -0.98）
-    windowPosition: [0.54, 1.44, -0.98] as [number, number, number],
-    windowTarget: [0.54, 1.34, -3.5] as [number, number, number],
-    windowFov: 45,
+    monitorFov: 34,
   },
 };
