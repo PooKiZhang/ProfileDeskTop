@@ -18,5 +18,7 @@ __pycache__/
 
 # 本地临时文件
 *.log
-# 后台运行时数据（目录 JSON、密码、上传的文件）
-data/
+# 后台管理员密码与会话（不提交敏感凭据，其余 catalog.json 与上传素材随库同步）
+data/admin-password.txt
+data/auth.json
+data/*.tmp

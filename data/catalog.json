@@ -1,0 +1,313 @@
+{
+  "version": 1,
+  "tapes": [
+    {
+      "id": "builtin_1",
+      "title": "SUMMER '86",
+      "coverUrl": null,
+      "audioUrl": null,
+      "accentColor": "#e2622b",
+      "published": true,
+      "order": 0,
+      "createdAt": 1796990109766,
+      "updatedAt": 1796990109766
+    },
+    {
+      "id": "builtin_2",
+      "title": "CITY POP",
+      "coverUrl": null,
+      "audioUrl": null,
+      "accentColor": "#d24d88",
+      "published": true,
+      "order": 1,
+      "createdAt": 1796990109767,
+      "updatedAt": 1796990109767
+    },
+    {
+      "id": "builtin_3",
+      "title": "LO-FI",
+      "coverUrl": null,
+      "audioUrl": null,
+      "accentColor": "#2c8a7e",
+      "published": true,
+      "order": 2,
+      "createdAt": 1796990109768,
+      "updatedAt": 1796990109768
+    },
+    {
+      "id": "builtin_4",
+      "title": "SYNTH",
+      "coverUrl": null,
+      "audioUrl": null,
+      "accentColor": "#372b78",
+      "published": true,
+      "order": 3,
+      "createdAt": 1796990109769,
+      "updatedAt": 1796990109769
+    },
+    {
+      "id": "builtin_5",
+      "title": "MIX VOL.1",
+      "coverUrl": null,
+      "audioUrl": null,
+      "accentColor": "#c79f24",
+      "published": true,
+      "order": 4,
+      "createdAt": 1796990109770,
+      "updatedAt": 1796990109770
+    },
+    {
+      "id": "tape_759f4cd153",
+      "title": "夏夜 Lo-Fi",
+      "coverUrl": "/uploads/cover/mxh24c33-1044a79e.png",
+      "audioUrl": "/uploads/audio/mxh24c6l-543ac529.mp3",
+      "accentColor": "#e2622b",
+      "published": true,
+      "order": 5,
+      "createdAt": 1796876914515,
+      "updatedAt": 1796876914515
+    }
+  ],
+  "floppies": [
+    {
+      "id": "floppy_6aa0ad6faf",
+      "title": "儿童益智游戏平台",
+      "shortTitle": "儿童益智游戏平台",
+      "period": "2026年11月 至 2026年12月",
+      "role": "产品经理 / 设计 / 开发",
+      "summary": "小玩家是面向学前及小学儿童家长的互动学习游戏平台：家长与 AI 对话即可生成分龄益智游戏，支持项目保存、Skill 管理与版本试玩，作品经审核后可在社区分享，也能发现并使用其他家庭发布的作品。",
+      "accentColor": "#2f6fed",
+      "coverUrl": "/uploads/cover/mxlvc40p-c001132c.png",
+      "coverFit": "contain",
+      "pages": [
+        "/uploads/page/mxlv6ckr-2e5522ef.png",
+        "/uploads/page/mxlv6cm9-886c8e1b.png",
+        "/uploads/page/mxlv6cit-6f282c32.png",
+        "/uploads/page/mxlv6cgw-0c84b807.png",
+        "/uploads/page/mxlv6cnq-2cdee219.png"
+      ],
+      "linkUrl": "http://192.168.1.21:4174/#/home",
+      "linkLabel": "立即访问",
+      "highlight": "",
+      "tags": [
+        "需求分析",
+        "体验设计",
+        "全栈开发"
+      ],
+      "background": "**1. 市场大盘：人口在缩，投入没缩**\n\n- 2025 年在园幼儿 3,225.5 万，较 2020 年峰值下降 33.1%，出生人口 792 万，靠 \"新增儿童\" 增长的时代结束；但约 74.4% 的中产家庭没有削减教育开支，市场从铺量转向**存量替代与内容升级**。\n- 传统启蒙 App（宝宝巴士、洪恩等）进入负增长，内容固定、不可按孩子情况定制；AI 解题产品（豆包爱学、作业帮）解决的是放学后答疑，与 \"亲子共玩启蒙\" 不是同一场景。\n\n**2. 竞争窗口：大厂 12–18 个月内进场**\n\n- 腾讯「懂了鸭」、快手互动内容世界、微信 AI Coding 都在做 \"自然语言生成互动内容 + 社区 + 小程序\"，AI 生成小游戏正从产品能力变成平台能力；但大厂重心在知识可视化课件，尚未做好 \"5–8 岁亲子游戏 + 效果验证\"。\n\n**3. 供给空位**\n\n- 5–8 岁 \"家长 3 分钟做一个可玩练习游戏\"、学习效果可见、安全可控、小程序 / 链接即玩，目前仍是空位。\n- 产品形态：**家长做创作者、孩子做玩家**—— 家长对话 AI 生成分龄益智游戏，社区内分享、改编与交易，并配套 Skill 创作能力生态。\n\n**4. 监管前提**\n\n- 三条合规线决定产品形态：AI 生成内容标识、未成年人网络保护（时长 / 权限 / 消费管理）、入口资质（小游戏备案、教育 App 备案、版号路径）。",
+      "problem": "**用户侧**\n\n- 家长不会描述需求，生成结果反复改、轮次多；孩子玩两轮就腻，不愿主动再玩。\n- 家长对 \"AI 带娃\" 天然警惕：担心内容不适、屏幕时长、近视、广告诱导。\n\n**供给侧**\n\n- 冷启动社区空、没有可信作品；AI 生成的游戏容易 \"能打开但不好玩、难度不适配、有教学错误或 Bug\"。\n\n**商业侧**\n\n- 家长不为 \"AI\" 付费，只为省心、可见效果、安全付费；流失主因是交互体验差、效果感知弱、内容更新慢；小游戏买量成本已从约 5 元涨到约 30 元，买量做不出儿童品牌。\n\n**合规侧**\n\n- 类目认定模糊（游戏 / 教育工具 / 内容社区），备案、实名、未成年人模式、儿童信息监护人同意都可能成为上线卡点。\n\n**竞争侧**\n\n- 平台级能力会快速抹平 \"能生成\" 的差异，若只拼知识覆盖面必输。",
+      "metrics": [],
+      "gallery": [
+        {
+          "image": "/uploads/page/mxlv6ckr-2e5522ef.png",
+          "title": "",
+          "caption": ""
+        },
+        {
+          "image": "/uploads/page/mxlv6cm9-886c8e1b.png",
+          "title": "",
+          "caption": ""
+        },
+        {
+          "image": "/uploads/page/mxlv6cit-6f282c32.png",
+          "title": "",
+          "caption": ""
+        },
+        {
+          "image": "/uploads/page/mxlv6cgw-0c84b807.png",
+          "title": "",
+          "caption": ""
+        },
+        {
+          "image": "/uploads/page/mxlv6cnq-2cdee219.png",
+          "title": "",
+          "caption": ""
+        }
+      ],
+      "challenges": [
+        {
+          "title": "AI 生成质量不稳",
+          "problem": "游戏能跑，但教学效果差、有 Bug、难度不适配。",
+          "solution": "首版只开放三个高频知识点（10 以内加减、识字、拼音），每个配 20–30 个经教研审核的模板；用知识树约束生成内容，配合现有 HTML 静态语法校验、离线沙箱和触屏自检自愈；生成后人工抽审，局部修改走增量补丁，宁可少开放、不放开。"
+        },
+        {
+          "title": "家长不会创作，门槛高、修改轮次多。",
+          "problem": "- 用对话式问答卡片 + 快捷示例方向补全需求，先生成计划稿由家长确认再执行；目标 \"3 分钟出一个能玩的成品\"，并形成 \"想法 → 生成 → 试玩 → 改编 → 效果报告 → 分享\" 闭环；效果报告写明练了什么、正确率、下一步建议。",
+          "solution": ""
+        },
+        {
+          "title": "儿童安全与内容风险",
+          "problem": "不当内容、广告、自由聊天、IP 侵权、时长失控。",
+          "solution": "无广告、无开放社交、无自由聊天；AI 生成内容先审后发；建立知名角色 / 品牌过滤词库；游戏在无同源权限的 iframe 沙箱中运行；家长端可设单次时长（8–12 分钟）和每日上限；导出的 HTML、图片、文案全链路带 AI 显式与隐式标识。"
+        }
+      ],
+      "published": true,
+      "order": 0,
+      "createdAt": 1796904759115,
+      "updatedAt": 1797167854894
+    }
+  ],
+  "ambientTracks": [
+    {
+      "id": "ambient_f985642046",
+      "title": "心灵治愈馆 - 深夜虫鸣",
+      "audioUrl": "/uploads/audio/mxlxsk1d-0f7c3553.mp3",
+      "volume": 0.5,
+      "enabled": true,
+      "order": 0,
+      "createdAt": 1797171976572,
+      "updatedAt": 1797171976572
+    }
+  ],
+  "resume": {
+    "pdfUrl": "/uploads/pdf/mxlviqt4-2e78e16d.pdf",
+    "fileName": "张海鹏-AI产品经理.pdf"
+  },
+  "desktopFiles": [
+    {
+      "id": "df_02afdafdab",
+      "parentId": null,
+      "name": "牛客主站：提升注册信息完善率.pdf",
+      "kind": "pdf",
+      "fileUrl": "/uploads/desktop/mxlgxopq-b07d7bdd.pdf",
+      "fileName": "牛客主站：提升注册信息完善率.pdf",
+      "fileSize": 37015294,
+      "textContent": "",
+      "published": true,
+      "order": 1,
+      "createdAt": 1797143662468,
+      "updatedAt": 1797143662468
+    },
+    {
+      "id": "df_fd662e6d96",
+      "parentId": null,
+      "name": "南北天地：外贸云平台PC端.pdf",
+      "kind": "pdf",
+      "fileUrl": "/uploads/desktop/mxlgyb3e-5fba74ea.pdf",
+      "fileName": "南北天地：外贸云平台PC端.pdf",
+      "fileSize": 61263648,
+      "textContent": "",
+      "published": true,
+      "order": 3,
+      "createdAt": 1797143691444,
+      "updatedAt": 1797143691444
+    },
+    {
+      "id": "df_376359145b",
+      "parentId": null,
+      "name": "微微招聘：招聘管理改版APP端.pdf",
+      "kind": "pdf",
+      "fileUrl": "/uploads/desktop/mxlgyodp-867219ea.pdf",
+      "fileName": "微微招聘：招聘管理改版APP端.pdf",
+      "fileSize": 1229258,
+      "textContent": "",
+      "published": true,
+      "order": 0,
+      "createdAt": 1797143708681,
+      "updatedAt": 1797143708681
+    },
+    {
+      "id": "df_a34f49fccf",
+      "parentId": null,
+      "name": "牛客企业：笔试答题改版.pdf",
+      "kind": "pdf",
+      "fileUrl": "/uploads/desktop/mxlgyq52-790aae95.pdf",
+      "fileName": "牛客企业：笔试答题改版.pdf",
+      "fileSize": 70362787,
+      "textContent": "",
+      "published": true,
+      "order": 2,
+      "createdAt": 1797143710944,
+      "updatedAt": 1797143710944
+    },
+    {
+      "id": "df_637d0ac88f",
+      "parentId": null,
+      "name": "34ec3a0b56d0f08f9717c8bf29f21eff.jpg",
+      "kind": "image",
+      "fileUrl": "/uploads/desktop/mxlxncxi-dc0aefaf.jpg",
+      "fileName": "34ec3a0b56d0f08f9717c8bf29f21eff.jpg",
+      "fileSize": 79998,
+      "textContent": "",
+      "published": true,
+      "order": 4,
+      "createdAt": 1797171734079,
+      "updatedAt": 1797171734079
+    }
+  ],
+  "profile": {
+    "name": "张海鹏",
+    "role": "AI 产品经理",
+    "status": "正在寻找 AI产品经理 · 北京",
+    "city": "北京",
+    "intro": "8 年+ 产品与体验设计经验，完整走过 UI → 交互 → 产品：既有视觉与规范意识，也有交互方法论沉淀，近 4 年以产品视角对业务结果负责，能独立闭环「需求洞察 → 方案设计 → 落地验证 → 数据迭代」。",
+    "avatarUrl": "/uploads/cover/mxlw3mcv-7ea9c408.png",
+    "email": "2814039185@qq.com",
+    "wechat": "",
+    "phone": "15236290644",
+    "links": [],
+    "skills": [
+      "AI 产品设计",
+      "交互架构",
+      "B端 SaaS",
+      "无限画布",
+      "0→1 落地",
+      "数据度量",
+      "设计规范",
+      "Figma"
+    ],
+    "jobs": [
+      {
+        "company": "山西胖胖龙寰宇数字科技",
+        "role": "产品经理（项目负责人）",
+        "period": "2026.04 – 至今",
+        "bullets": [
+          "胖胖龙小程序 0→1：与业务方共同梳理场景与用户，完成信息架构、核心业务流程与主链路设计；无既有资产下从零建立设计规范与组件库。",
+          "PPLAI 无限画布项目负责人：双人团队完成需求、设计、开发到上线，梳理节点组织、连线关系与生成流程的交互模型，把控设计还原度。"
+        ]
+      },
+      {
+        "company": "山西淘鲜生人力资源服务",
+        "role": "产品经理",
+        "period": "2025.03 – 2026.04",
+        "bullets": [
+          "0→1 落地「兼职小时工」：完成需求收集、分析与方案设计，上线后累计任务发布 1200+ 条，用户日访问 6000–8000。",
+          "搭建「代招聘」活动专题，补齐求职者来源，上线至今新增 50+ 代招聘订单。"
+        ]
+      },
+      {
+        "company": "北京微微科技",
+        "role": "产品经理",
+        "period": "2023.07 – 2024.07",
+        "bullets": [
+          "主导招聘业务线 1→2 规划与招聘管理体验重构：HR 操作效率 +37%，满意度 +0.9，易用度 +1.2。",
+          "主导运营平台 1.0 组件化架构设计：功能复用率 78%，支撑 3 条业务线接入并完成 MVP 验证。"
+        ]
+      },
+      {
+        "company": "北京牛客科技有限公司",
+        "role": "UX / 交互设计师",
+        "period": "2022.04 – 2023.06",
+        "bullets": [
+          "负责 B 端笔试、面试及 C 端主站、App 的体验设计与用户研究。主导 App 题库改版，大盘渗透提升 6.12%、面试真题渗透提升 18.53%；推动注册信息完善优化，核心字段完善率显著提升；完成双端笔试作答页改版，近八成用户认可新版更清晰易用。**"
+        ]
+      },
+      {
+        "company": "北京南北天地科技",
+        "role": "UX / 交互设计师",
+        "period": "2018.04 – 2022.04",
+        "bullets": [
+          "服务外贸 SaaS、CRM、移动办公、数据驾驶舱及企业商旅等产品线。与产品、研发协同梳理复杂业务流程，输出信息架构、高保真动态原型与交互规范，跟进 UI 验收与开发落地，保障多页面交互一致。先后主导外贸云平台 PC/APP 改版、采购线索检索 App、经营数据驾驶舱、独立邮箱及商旅手机端设计；原型评审阶段提前发现业务逻辑问题，并通过沉淀规范、分享协同方法，减少重复沟通与开发返工。"
+        ]
+      },
+      {
+        "company": "国信世纪人才服务北京有限公司",
+        "role": "UI设计师",
+        "period": "2015.8 – 2018.4",
+        "bullets": [
+          "承担比赛官网、报名系统、网站、App、小程序及品牌物料的视觉设计工作。负责蓝桥杯大赛官网、报名系统与蓝师汇网站的整体风格及创意设计，完成「有为」App、蓝桥竞答小程序的移动端 UI 界面设计，并参与平面广告、宣传画册与海报等传播物料制作。任职期间独立输出多端视觉方案，把控页面风格、配色、控件与图标一致性，支撑赛事报名、答题及内容展示等产品上线，为后续交互与产品方向打下视觉设计基础。"
+        ]
+      }
+    ]
+  }
+}
