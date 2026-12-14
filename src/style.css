@@ -265,6 +265,46 @@ body,
   color: #ffffff;
 }
 
+/* 窄屏手机：加载卡不再贴桌面背景里的电脑屏幕坐标，改为整屏居中，避免按钮和“进入”提示被裁到屏幕外 */
+@media (max-width: 767px) {
+  .loading-stage {
+    width: 100vw;
+    height: 100vh;
+  }
+
+  .loading-bg-img {
+    object-position: center center;
+  }
+
+  .loading-crt {
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: min(84vw, 350px);
+    height: min(54vh, 350px);
+    min-height: min(270px, 46vh);
+    padding: clamp(14px, 4vw, 20px) clamp(16px, 5vw, 22px);
+  }
+
+  .loading-crt-enter {
+    font-size: clamp(16px, 5.4vw, 22px);
+    white-space: nowrap;
+  }
+
+  .loading-crt-status {
+    white-space: normal;
+  }
+
+  .loading-crt-sound {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .loading-sound-opts {
+    gap: 6px;
+  }
+}
+
 /* Top navigation：纯文字，没有底色没有胶囊 */
 .top-nav {
   position: fixed;
