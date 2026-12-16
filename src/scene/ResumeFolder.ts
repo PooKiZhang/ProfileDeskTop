@@ -111,9 +111,9 @@ export class ResumeFolder {
   private readonly textures: THREE.Texture[] = [];
   private readonly pickables: THREE.Mesh[] = [];
   /** 袋子里的页数：一页就不给翻 */
-  private readonly pageCount: number;
+  private pageCount: number;
   /** PDF 每一页的纸面；翻完一轮就把下一页装到转到背面的那张纸上 */
-  private readonly pageCanvases: HTMLCanvasElement[];
+  private pageCanvases: HTMLCanvasElement[];
   private sheetMatA: THREE.MeshStandardMaterial | null = null;
   private sheetMatB: THREE.MeshStandardMaterial | null = null;
   private nextPageIndex = 2;
@@ -432,6 +432,25 @@ export class ResumeFolder {
 
   public isBusy(): boolean {
     return this.flying !== 'idle' || this.coverT > 0.001 || this.sheetT > 0.001;
+  }
+
+  /** PDF 延迟加载完成后，把已创建的纸张贴图替换为后台简历 */
+  public setPages(pages: HTMLCanvasElement[]): void {
+    if (pages.length === 0) return;
+    this.pageCanvases = pages;
+    this.pageCount = pages.length;
+    this.nextPageIndex = 2;
+    this.pendingSwap = false;
+    const pageA = pages[0];
+    const pageB = pages[1] ?? pageA;
+    if (this.sheetMatA?.map) {
+      this.sheetMatA.map.image = pageA;
+      this.sheetMatA.map.needsUpdate = true;
+    }
+    if (this.sheetMatB?.map) {
+      this.sheetMatB.map.image = pageB;
+      this.sheetMatB.map.needsUpdate = true;
+    }
   }
 
   /** 点纸张：翻到下一页 / 翻回来 */

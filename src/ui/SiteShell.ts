@@ -229,7 +229,7 @@ export class SiteShell {
       this.cb.onLayoutChange('full', true);
     }
     this.syncHeroDitherPause();
-    if (mode !== 'floppies' && mode !== 'deck') {
+    if (mode !== 'floppies' && mode !== 'deck' && mode !== 'photowall') {
       this.setBackCursor(false, 0, 0);
     }
     // 所有 3D 模式下都保留左下角复古小导航，仅根据聚焦对象动态切换按钮文案与提示
@@ -237,9 +237,11 @@ export class SiteShell {
     this.syncDeskBackBarContent();
   }
 
-  /** 控制第二阶段（软盘盒 / 磁带机）鼠标移到空白区域时的「返回桌面」像素标签 */
+  /** 控制第二阶段（软盘盒 / 磁带机 / 照片墙）鼠标移到空白区域时的「返回桌面」像素标签 */
   public setBackCursor(visible: boolean, clientX: number, clientY: number): void {
-    this.backCursorActive = Boolean(visible && (this.cameraMode === 'floppies' || this.cameraMode === 'deck'));
+    this.backCursorActive = Boolean(
+      visible && (this.cameraMode === 'floppies' || this.cameraMode === 'deck' || this.cameraMode === 'photowall')
+    );
     if (this.backCursorActive && (clientX > 0 || clientY > 0)) {
       this.movePixelCursor(clientX, clientY);
     }
@@ -439,7 +441,7 @@ export class SiteShell {
         ${this.soundOn ? SPEAKER_SVG_ON : SPEAKER_SVG_OFF}
       </button>
       <button type="button" class="desk-bar-cell-btn" data-desk-help-btn aria-label="操作提示" title="显示互动提示">?</button>
-      <span class="desk-bar-label" data-desk-bar-label>三楼窗前的书桌</span>
+      <span class="desk-bar-label" data-desk-bar-label>桌子</span>
     `;
 
     this.deskBackBarEl.querySelector('[data-exit-desk]')?.addEventListener('click', () => {
@@ -467,6 +469,9 @@ export class SiteShell {
     } else if (this.cameraMode === 'floppies') {
       btnText.textContent = '返回桌子';
       labelEl.innerHTML = `<span class="desk-bar-dot"></span>项目软盘盒<span class="desk-bar-hint">Esc 或点击空白处返回</span>`;
+    } else if (this.cameraMode === 'photowall') {
+      btnText.textContent = '返回桌子';
+      labelEl.innerHTML = `<span class="desk-bar-dot"></span>照片墙<span class="desk-bar-hint">点击照片查看大图 · Esc 返回</span>`;
     } else if (this.cameraMode === 'deck') {
       btnText.textContent = '返回桌子';
       labelEl.innerHTML = `<span class="desk-bar-dot"></span>磁带音乐机<span class="desk-bar-hint">Esc 或点击空白处返回</span>`;
@@ -478,7 +483,7 @@ export class SiteShell {
       labelEl.innerHTML = `<span class="desk-bar-dot"></span>桌面计算器<span class="desk-bar-hint">Esc 或点击空白处返回</span>`;
     } else {
       btnText.textContent = '返回浏览页';
-      labelEl.textContent = '三楼窗前的书桌';
+      labelEl.textContent = '桌子';
     }
   }
 
@@ -507,7 +512,7 @@ export class SiteShell {
     const renderCover = (p: ProjectItem): string => {
       const img = safeUrl(p.coverImage || p.pages[0]?.image);
       if (img) {
-        return `<img src="${esc(img)}" alt="${esc(p.title)}" loading="lazy" />`;
+        return `<img src="${esc(img)}" alt="${esc(p.title)}" loading="lazy" decoding="async" />`;
       }
       return `
         <div class="work-cover-fallback">
@@ -617,7 +622,7 @@ export class SiteShell {
           <div class="tape-row-card" data-tape-row="${idx}">
             <div class="tape-art-cell">
               <div class="tape-art-mini" style="background:${esc(t.bg)};color:${esc(t.ink)}">
-                ${cover ? `<img src="${esc(cover)}" alt="${esc(t.title)}" loading="lazy" />` : `<span>A</span>`}
+                ${cover ? `<img src="${esc(cover)}" alt="${esc(t.title)}" loading="lazy" decoding="async" />` : `<span>A</span>`}
                 <span class="tape-reel-dots" style="position:relative;z-index:1"><i></i><i></i></span>
               </div>
             </div>
@@ -689,7 +694,7 @@ export class SiteShell {
               <div class="about-avatar-stage ${safeUrl(prof.avatarUrl) ? 'has-photo' : ''}">
                 ${
                   safeUrl(prof.avatarUrl)
-                    ? `<img class="about-avatar-photo" src="${esc(safeUrl(prof.avatarUrl)!)}" alt="${esc(prof.name)}" />`
+                    ? `<img class="about-avatar-photo" src="${esc(safeUrl(prof.avatarUrl)!)}" alt="${esc(prof.name)}" loading="lazy" decoding="async" />`
                     : `<span class="about-avatar-monogram">${esc(monogram)}</span>${prof.city ? `<span class="about-avatar-city">${esc(prof.city)}</span>` : ''}`
                 }
               </div>

@@ -12,17 +12,14 @@ if (!hasWebGL()) {
 }
 
 async function boot(): Promise<void> {
-  // 先把后台新增的磁带、软盘拉进来（后台没开就只用内置内容），再搭场景
+  // 后台目录只需先拉一次；PDF 和 pdf.js 等用户真正打开档案袋时再加载，避免阻塞首屏场景。
   await loadCatalog();
-
-  // 档案袋里的简历：后台传过 PDF 就把每页画成纸面，没传就用内置那份文字排版。
-  // pdf.js 体积不小，只有真传了 PDF 才去加载它。
   const resumePdf = getResumePdf();
-  const resumePages = resumePdf
-    ? await import('./config/resumePdf').then((m) => m.loadResumePdf(resumePdf.pdfUrl))
-    : [];
+  const loadResume = resumePdf
+    ? () => import('./config/resumePdf').then((m) => m.loadResumePdf(resumePdf.pdfUrl))
+    : undefined;
 
-const quality = detectQuality();
+  const quality = detectQuality();
 
 const appRoot = document.getElementById('app') as HTMLDivElement;
 const canvas = document.getElementById('scene-canvas') as HTMLCanvasElement;
@@ -214,7 +211,7 @@ const experience = new DeskExperience(canvas, {
   onBackCursorChange(visible, x, y) {
     siteShell.setBackCursor(visible, x, y);
   },
-}, quality, resumePages);
+}, quality, loadResume);
 
 deskRef = experience;
 

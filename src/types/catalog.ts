@@ -171,11 +171,22 @@ export interface RemoteAmbientTrack {
   order?: number;
 }
 
+export interface RemotePhotoItem {
+  id: string;
+  /** 3:4 裁切后的站内图片地址 */
+  imageUrl: string;
+  /** 拍立得底部白边上的简短配文（可选） */
+  caption: string;
+  order?: number;
+}
+
 export interface CatalogResponse {
   tapes: RemoteTape[];
   floppies: RemoteFloppy[];
   /** 后台上传的多轨背景音乐（环境音混音） */
   ambientTracks?: RemoteAmbientTrack[];
+  /** 后台上传的软木板照片墙（最多 10 张，3:4 拍立得） */
+  photoWall?: RemotePhotoItem[];
   /** 后台上传的简历 PDF；没传是 null，前台用内置那份文字排版 */
   resume?: RemoteResume | null;
   /** 后台配置的桌面文件夹与媒体文件 */
@@ -190,6 +201,7 @@ export const CATALOG_LIMITS = {
   tapes: 15,
   floppies: 5,
   ambientTracks: 12,
+  photoWall: 10,
   pages: 40,
   desktopFiles: 120,
 } as const;

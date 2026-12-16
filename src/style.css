@@ -45,14 +45,15 @@ body,
   touch-action: none;
 }
 
-/* Loading overlay: 书桌静帧底图 + 麦金塔屏幕内复古 VCR 蓝屏进度条 */
+/* Loading overlay: 书桌静帧底图 + 麦金塔屏幕内复古 VCR 蓝屏进度条（桌面 & 移动端绝对居中且全比例同步缩放） */
 .loading-overlay {
   position: fixed;
   inset: 0;
   z-index: 60;
   overflow: hidden;
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   background: #14110f;
   transition: opacity 0.55s ease, visibility 0.55s ease;
   user-select: none;
@@ -68,11 +69,12 @@ body,
   pointer-events: none;
 }
 
-/* 与 desk-loading-bg.jpg (800x500, 1.6:1) 锁定比例，保证任意视口下屏幕定位 100% 精准贴合 */
+/* 与最新正面居中底图 desk-loading-bg.jpg (988x544, 1.816176:1) 锁定比例；
+   麦金塔屏幕中心在原图 (50%, 50%)，任何横屏/竖屏下电脑和蓝屏都严格居中且精准贴合边框 */
 .loading-stage {
   position: relative;
-  width: max(100vw, calc(100vh * 1.6));
-  height: max(100vh, calc(100vw / 1.6));
+  width: max(100vw, calc(100vh * 1.816176));
+  height: max(100vh, calc(100vw / 1.816176));
   flex-shrink: 0;
 }
 
@@ -87,16 +89,12 @@ body,
 
 .loading-crt {
   position: absolute;
-  left: 40.5%;
-  top: 34.6%;
-  width: 20.0%;
-  height: 26.7%;
+  left: 41.35%;
+  top: 38.0%;
+  width: 17.2%;
+  height: 24.0%;
   box-sizing: border-box;
-  border-radius: 8px / 10px;
-  padding: clamp(12px, 1.25vw, 22px) clamp(14px, 1.4vw, 24px);
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
+  border-radius: 7px / 9px;
   background: radial-gradient(ellipse at 50% 45%, #4168c4 0%, #2d4c9c 68%, #1e3570 100%);
   box-shadow:
     inset 0 0 18px rgba(4, 10, 28, 0.65),
@@ -106,6 +104,19 @@ body,
   text-shadow: 0 0 6px rgba(190, 218, 255, 0.52);
   overflow: hidden;
   container-type: size;
+}
+
+/* 内部全部使用 cqw/cqh 容器单位，保证在手机竖屏、平板和宽屏显示器上 100% 等比同步缩放 */
+.loading-crt-inner {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 7.5cqh 7.5cqw;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
 }
 
 .loading-crt-scanlines {
@@ -121,21 +132,15 @@ body,
   );
 }
 
-.loading-crt-top,
-.loading-crt-mid,
-.loading-crt-sound {
-  position: relative;
-  z-index: 1;
-}
-
 .loading-crt-top {
   width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: clamp(11px, 5.6cqw, 16px);
+  font-size: 5.4cqw;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.07em;
+  line-height: 1.1;
 }
 
 .loading-crt-mid {
@@ -148,10 +153,12 @@ body,
 }
 
 .loading-crt-enter {
-  font-size: clamp(15px, 9.2cqw, 26px);
+  font-size: 8.8cqw;
   font-weight: 800;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.12em;
+  line-height: 1.15;
   color: #f3f8ff;
+  white-space: nowrap;
   animation: crt-blink 1.15s ease-in-out infinite;
 }
 
@@ -168,13 +175,13 @@ body,
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 4.5cqw;
+  gap: 4.2cqw;
 }
 
 .loading-crt-blocks {
   position: relative;
   flex: 1;
-  height: clamp(11px, 7.2cqh, 18px);
+  height: 7.4cqh;
   background: repeating-linear-gradient(
     90deg,
     rgba(218, 234, 255, 0.22) 0 3.1cqw,
@@ -195,15 +202,16 @@ body,
 
 .loading-crt-pct {
   flex-shrink: 0;
-  font-size: clamp(11px, 5.8cqw, 16px);
+  font-size: 5.5cqw;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.04em;
+  line-height: 1;
 }
 
 .loading-crt-status {
   margin: 0;
-  font-size: clamp(10px, 4.8cqw, 13px);
+  font-size: 4.5cqw;
   color: rgba(220, 235, 255, 0.84);
   letter-spacing: 0.03em;
   text-align: center;
@@ -220,24 +228,25 @@ body,
   align-items: center;
   justify-content: space-between;
   gap: 3cqw;
-  padding: 4.5cqh 5.5cqw;
-  border: 2px solid rgba(226, 239, 255, 0.86);
+  padding: 4.2cqh 5cqw;
+  border: max(1px, 0.7cqw) solid rgba(226, 239, 255, 0.86);
   background: rgba(18, 36, 86, 0.45);
 }
 
 .loading-sound-label {
-  font-size: clamp(11px, 5.8cqw, 16px);
+  font-size: 5.4cqw;
   font-weight: 700;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.08em;
   flex-shrink: 0;
+  line-height: 1;
 }
 
 .loading-sound-opts {
   display: inline-flex;
   align-items: center;
-  gap: 2cqw;
-  padding: 2px;
-  border: 1.5px solid rgba(226, 239, 255, 0.72);
+  gap: 1.8cqw;
+  padding: 1.2cqh 1.4cqw;
+  border: max(1px, 0.5cqw) solid rgba(226, 239, 255, 0.72);
   flex-shrink: 0;
 }
 
@@ -247,12 +256,12 @@ body,
   background: transparent;
   color: rgba(224, 238, 255, 0.76);
   font-family: inherit;
-  font-size: clamp(10.5px, 5.5cqw, 15px);
+  font-size: 5.1cqw;
   font-weight: 800;
-  letter-spacing: 0.06em;
-  padding: 3px 9px;
+  letter-spacing: 0.05em;
+  padding: 1.6cqh 3cqw;
   cursor: pointer;
-  line-height: 1.15;
+  line-height: 1.1;
 }
 
 .loading-sound-opt.is-active {
@@ -263,46 +272,6 @@ body,
 
 .loading-sound-opt:hover:not(.is-active) {
   color: #ffffff;
-}
-
-/* 窄屏手机：加载卡不再贴桌面背景里的电脑屏幕坐标，改为整屏居中，避免按钮和“进入”提示被裁到屏幕外 */
-@media (max-width: 767px) {
-  .loading-stage {
-    width: 100vw;
-    height: 100vh;
-  }
-
-  .loading-bg-img {
-    object-position: center center;
-  }
-
-  .loading-crt {
-    left: 50%;
-    top: 50%;
-    transform: translate(-50%, -50%);
-    width: min(84vw, 350px);
-    height: min(54vh, 350px);
-    min-height: min(270px, 46vh);
-    padding: clamp(14px, 4vw, 20px) clamp(16px, 5vw, 22px);
-  }
-
-  .loading-crt-enter {
-    font-size: clamp(16px, 5.4vw, 22px);
-    white-space: nowrap;
-  }
-
-  .loading-crt-status {
-    white-space: normal;
-  }
-
-  .loading-crt-sound {
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-
-  .loading-sound-opts {
-    gap: 6px;
-  }
 }
 
 /* Top navigation：纯文字，没有底色没有胶囊 */

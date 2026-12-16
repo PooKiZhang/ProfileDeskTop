@@ -3,6 +3,7 @@ import type {
   DesktopNode,
   RemoteAmbientTrack,
   RemoteFloppy,
+  RemotePhotoItem,
   RemoteResume,
   RemoteTape,
   SiteProfile,
@@ -91,7 +92,14 @@ export const api = {
   deleteAmbientTrack: (id: string) =>
     request<{ ok: boolean }>(`/api/admin/ambient-tracks/${id}`, { method: 'DELETE' }),
 
-  reorder: (kind: 'tapes' | 'floppies' | 'desktopFiles', ids: string[]) =>
+  createPhotoItem: (input: Partial<RemotePhotoItem>) =>
+    item<RemotePhotoItem>('/api/admin/photo-wall', 'POST', input),
+  updatePhotoItem: (id: string, input: Partial<RemotePhotoItem>) =>
+    item<RemotePhotoItem>(`/api/admin/photo-wall/${id}`, 'PUT', input),
+  deletePhotoItem: (id: string) =>
+    request<{ ok: boolean }>(`/api/admin/photo-wall/${id}`, { method: 'DELETE' }),
+
+  reorder: (kind: 'tapes' | 'floppies' | 'photoWall' | 'desktopFiles', ids: string[]) =>
     request<{ items: unknown[] }>('/api/admin/reorder', {
       method: 'POST',
       body: JSON.stringify({ kind, ids }),

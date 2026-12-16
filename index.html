@@ -3,14 +3,14 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>三楼窗前的书桌 · 个人作品集</title>
+    <title>书桌·个人网站</title>
     <meta
       name="description"
       content="一个可以走进去的 3D 书桌：窗边一台复古电脑，插上软盘就能看作品。也可以在简版页面里直接阅读文字与项目。"
     />
     <meta name="theme-color" content="#0b1220" />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="三楼窗前的书桌 · 个人作品集" />
+    <meta property="og:title" content="书桌·个人网站" />
     <meta
       property="og:description"
       content="窗边一台复古电脑，插上软盘看作品。"
@@ -29,25 +29,27 @@
           <img class="loading-bg-img" src="/images/desk-loading-bg.jpg" alt="" />
           <div class="loading-crt" id="loading-crt">
             <div class="loading-crt-scanlines" aria-hidden="true"></div>
-            <div class="loading-crt-top">
-              <span class="loading-crt-mode" id="loading-mode">▶▶ LOADING</span>
-              <span class="loading-crt-ch">CH 00</span>
-            </div>
-            <div class="loading-crt-mid">
-              <div class="loading-crt-enter" id="loading-enter-prompt" hidden>点击进入桌面</div>
-              <div class="loading-crt-progress">
-                <div class="loading-crt-blocks" aria-hidden="true">
-                  <div class="loading-crt-blocks-fill" id="loading-bar"></div>
-                </div>
-                <span class="loading-crt-pct" id="loading-pct">0%</span>
+            <div class="loading-crt-inner">
+              <div class="loading-crt-top">
+                <span class="loading-crt-mode" id="loading-mode">▶▶ LOADING</span>
+                <span class="loading-crt-ch">CH 00</span>
               </div>
-              <p class="loading-crt-status" id="loading-status">正在布置书桌与夜色光线…</p>
-            </div>
-            <div class="loading-crt-sound" id="loading-sound-box" hidden>
-              <span class="loading-sound-label">SOUND</span>
-              <div class="loading-sound-opts" role="radiogroup" aria-label="进入后声音开关">
-                <button type="button" class="loading-sound-opt is-active" data-load-sound="on" role="radio" aria-checked="true">ON</button>
-                <button type="button" class="loading-sound-opt" data-load-sound="off" role="radio" aria-checked="false">OFF</button>
+              <div class="loading-crt-mid">
+                <div class="loading-crt-enter" id="loading-enter-prompt" hidden>点击进入桌面</div>
+                <div class="loading-crt-progress">
+                  <div class="loading-crt-blocks" aria-hidden="true">
+                    <div class="loading-crt-blocks-fill" id="loading-bar"></div>
+                  </div>
+                  <span class="loading-crt-pct" id="loading-pct">0%</span>
+                </div>
+                <p class="loading-crt-status" id="loading-status">正在布置书桌与夜色光线…</p>
+              </div>
+              <div class="loading-crt-sound" id="loading-sound-box" hidden>
+                <span class="loading-sound-label">SOUND</span>
+                <div class="loading-sound-opts" role="radiogroup" aria-label="进入后声音开关">
+                  <button type="button" class="loading-sound-opt is-active" data-load-sound="on" role="radio" aria-checked="true">ON</button>
+                  <button type="button" class="loading-sound-opt" data-load-sound="off" role="radio" aria-checked="false">OFF</button>
+                </div>
               </div>
             </div>
           </div>

@@ -15,6 +15,7 @@ export interface InteractiveTargetMeta {
     | 'tv'
     | 'calculator'
     | 'penholder'
+    | 'photowall'
     | 'deck'
     | 'deck_button'
     | 'deck_knob';
@@ -41,6 +42,11 @@ export const INTERACTIVE_META: Record<string, InteractiveTargetMeta> = {
     id: 'decor_pen_holder',
     label: '碰一下笔筒',
     action: 'penholder',
+  },
+  photo_wall_board: {
+    id: 'photo_wall_board',
+    label: '查看照片墙',
+    action: 'photowall',
   },
   lamp_switch: {
     id: 'lamp_switch',

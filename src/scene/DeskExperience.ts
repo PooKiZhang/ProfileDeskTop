@@ -28,6 +28,7 @@ import { Calculator } from './Calculator';
 import { addResumeFolder, RESUME_SHEET, type ResumeFolder } from './ResumeFolder';
 import { addWallClock, type WallClockHandle } from './WallClock';
 import { replaceDeskLamp, type DeskLampHandle } from './DeskLamp';
+import { buildPhotoWall, type PhotoWallHandle } from './PhotoWall';
 
 /** 泛光强度（远离屏幕时）：只给灯泡、烛火、LED 这些高光点加一点光晕 */
 const BLOOM_STRENGTH = 0.22;
@@ -71,6 +72,7 @@ export class DeskExperience {
   private booksDecor: THREE.Group | null = null;
   private wallClock: WallClockHandle | null = null;
   private deskLamp: DeskLampHandle | null = null;
+  private photoWall: PhotoWallHandle | null = null;
   private penHolder: PenHolder | null = null;
   private macClassic: MacClassicParts | null = null;
   private keycapRig: KeycapRig | null = null;
@@ -105,8 +107,9 @@ export class DeskExperience {
   private readonly pointer = new THREE.Vector2();
   private readonly clock = new THREE.Clock();
   private readonly callbacks: DeskCallbacks;
-  /** 后台那份 PDF 简历渲染好的纸面 */
-  private readonly resumePages: HTMLCanvasElement[];
+  /** 后台 PDF 简历只在用户第一次打开档案袋时加载 */
+  private readonly resumeLoader?: () => Promise<HTMLCanvasElement[]>;
+  private resumeLoadPromise: Promise<void> | null = null;
 
   private interactiveObjects: THREE.Object3D[] = [];
   private crtDisplaySurface: THREE.Mesh | null = null;
@@ -134,13 +137,13 @@ export class DeskExperience {
     canvas: HTMLCanvasElement,
     callbacks: DeskCallbacks = {},
     quality: QualitySettings = detectQuality(),
-    /** 后台那份 PDF 简历渲染好的纸面（每页一张 canvas） */
-    resumePages: HTMLCanvasElement[] = []
+    /** 用户打开档案袋时才加载后台 PDF，避免阻塞首屏 3D 场景 */
+    resumeLoader?: () => Promise<HTMLCanvasElement[]>
   ) {
     this.canvas = canvas;
     this.callbacks = callbacks;
     this.quality = quality;
-    this.resumePages = resumePages;
+    this.resumeLoader = resumeLoader;
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -420,7 +423,6 @@ export class DeskExperience {
             deskY: deskTopY,
             rotationY: 0.14,
             shadows: this.quality.shadows,
-            pages: this.resumePages,
           });
           this.interactiveObjects.push(this.resumeFolder.hit);
         }
@@ -442,6 +444,8 @@ export class DeskExperience {
         }
         this.booksDecor = addDeskBooks(this.scene, root, { shadows: this.quality.shadows });
         this.wallClock = addWallClock(this.scene, root, { shadows: this.quality.shadows });
+        this.photoWall = buildPhotoWall(this.scene, root, { shadows: this.quality.shadows });
+        this.interactiveObjects.push(this.photoWall.boardHitMesh);
         this.penHolder = addPenHolder(this.scene, root, { shadows: this.quality.shadows });
         if (this.penHolder) this.interactiveObjects.push(this.penHolder.hit);
         this.keycapRig = new KeycapRig(root, { shadows: this.quality.shadows });
@@ -759,6 +763,28 @@ export class DeskExperience {
     this.requestRender(6);
   }
 
+  /** 第一阶段点击墙面软木板 -> 第二阶段镜头聚焦照片墙 */
+  public focusPhotoWall(): void {
+    if (!this.photoWall || this.cameraRig.getMode() === 'photowall') return;
+    if (this.calcFocused) this.exitCalculator();
+    if (this.deckFocused) this.exitDeck();
+    if (this.resumeFocused) this.exitResume();
+    const aspect = this.canvas.clientWidth / Math.max(1, this.canvas.clientHeight);
+    const pose = this.photoWall.getStage2CameraPose(aspect);
+    this.clearHover(window.innerWidth / 2, window.innerHeight / 2);
+    this.cameraRig.goToPhotoWall(pose.pos, pose.target, pose.fov, 0.68);
+    this.requestRender(8);
+  }
+
+  public exitPhotoWall(): void {
+    if (this.cameraRig.getMode() !== 'photowall') return;
+    this.photoWall?.setHoveredPhoto(null);
+    this.callbacks.onBackCursorChange?.(false, 0, 0);
+    this.clearHover(window.innerWidth / 2, window.innerHeight / 2);
+    this.cameraRig.returnToDesk();
+    this.requestRender(6);
+  }
+
   public returnToDesk(fromWheel = false): void {
     const prevMode = this.cameraRig.getMode();
     this.monitorEnterAccum = 0;
@@ -768,6 +794,10 @@ export class DeskExperience {
     this.tapeDeck.eject();
     if (prevMode === 'floppies') {
       this.exitFloppyBox();
+      return;
+    }
+    if (prevMode === 'photowall') {
+      this.exitPhotoWall();
       return;
     }
     if (this.resumeFocused) {
@@ -1021,12 +1051,26 @@ export class DeskExperience {
     return this.resumeFocused;
   }
 
+  /** PDF 和 pdf.js 都推迟到第一次打开档案袋时下载；加载前使用内置简历纸面 */
+  private ensureResumePages(): void {
+    if (!this.resumeLoader || this.resumeLoadPromise) return;
+    this.resumeLoadPromise = this.resumeLoader()
+      .then((pages) => {
+        if (pages.length > 0) this.resumeFolder?.setPages(pages);
+        this.markActive();
+      })
+      .catch((err) => {
+        console.warn('[resume] 延迟加载失败，继续使用内置简历', err);
+      });
+  }
+
   /**
    * 点桌上的档案袋（或顶栏「简历」）：袋子飞到镜头前、翻成正面朝人，
    * 相机推到特写并开景深，到位后自己开盖、把 A4 简历抽出来。
    */
   public focusResume(): void {
     if (!this.resumeFolder || this.resumeFocused) return;
+    void this.ensureResumePages();
     if (this.calcFocused) this.exitCalculator();
     if (this.deckFocused) this.exitDeck();
 
@@ -1443,6 +1487,44 @@ export class DeskExperience {
       return;
     }
 
+    // 第二阶段（照片墙特写）：悬停单张拍立得浮起高亮，移到空白处显示「← 返回」
+    if (mode === 'photowall') {
+      this.crtDisplay.setPointerUv(null);
+      this.raycaster.setFromCamera(this.pointer, this.cameraRig.camera);
+      const pick = this.photoWall?.pickInStage2(this.raycaster) ?? null;
+
+      if (pick?.kind === 'photo' && pick.photo) {
+        this.photoWall?.setHoveredPhoto(pick.photo.id);
+        const photoMeta: InteractiveTargetMeta = {
+          id: `photo_${pick.photo.id}`,
+          label: pick.photo.caption ? `${pick.photo.caption} · 点击查看大图` : '点击查看大图',
+          action: 'photowall',
+        };
+        this.hoveredMeta = photoMeta;
+        this.callbacks.onBackCursorChange?.(false, e.clientX, e.clientY);
+        this.callbacks.onHoverChange?.(photoMeta, e.clientX, e.clientY);
+        this.canvas.style.cursor = 'pointer';
+        this.requestRender(6);
+        return;
+      }
+
+      this.photoWall?.setHoveredPhoto(null);
+      if (this.hoveredMeta) {
+        this.hoveredMeta = null;
+        this.callbacks.onHoverChange?.(null, e.clientX, e.clientY);
+      }
+      if (pick?.kind === 'board') {
+        this.callbacks.onBackCursorChange?.(false, e.clientX, e.clientY);
+        this.canvas.style.cursor = 'default';
+        this.requestRender(4);
+        return;
+      }
+      this.canvas.style.cursor = 'pointer';
+      this.callbacks.onBackCursorChange?.(true, e.clientX, e.clientY);
+      this.requestRender(2);
+      return;
+    }
+
     // 第二阶段（软盘收纳盒特写）：悬停某张软盘时单盘抽出，悬停其他空白位置时显示跟随光标的 Back 返回标签
     if (mode === 'floppies') {
       this.crtDisplay.setPointerUv(null);
@@ -1741,6 +1823,21 @@ export class DeskExperience {
 
     if (dist > 6) return;
 
+    // 第二阶段（照片墙特写）点击分发：点拍立得查看大图，点软木板空白保持，点外侧返回桌面
+    if (mode === 'photowall') {
+      this.raycaster.setFromCamera(this.pointer, this.cameraRig.camera);
+      const pick = this.photoWall?.pickInStage2(this.raycaster) ?? null;
+      if (pick?.kind === 'photo' && pick.photo) {
+        this.callbacks.onZoomImage?.(pick.photo.imageUrl, pick.photo.caption || '照片墙');
+        return;
+      }
+      if (pick?.kind === 'board') {
+        return;
+      }
+      this.exitPhotoWall();
+      return;
+    }
+
     // 第二阶段（软盘收纳盒特写）点击分发：点软盘插入电脑，点屏幕推近阅读，点其余任意位置返回桌面全景
     if (mode === 'floppies') {
       this.raycaster.setFromCamera(this.pointer, this.cameraRig.camera);
@@ -1800,6 +1897,9 @@ export class DeskExperience {
       this.focusResume();
     } else if (meta.action === 'penholder') {
       this.penHolder?.shake();
+    } else if (meta.action === 'photowall') {
+      this.clearHover(e.clientX, e.clientY);
+      this.focusPhotoWall();
     } else if (meta.action === 'deck') {
       this.clearHover(e.clientX, e.clientY);
       this.focusDeck();
@@ -1836,6 +1936,7 @@ export class DeskExperience {
       this.tapeDeck.isBusy() ||
       !!this.cassetteRack?.isBusy() ||
       !!this.resumeFolder?.isBusy() ||
+      !!this.photoWall?.isBusy() ||
       this.calcFocused;
 
     const active =
@@ -1856,6 +1957,7 @@ export class DeskExperience {
     this.cameraRig.update(dt);
     this.lighting.update(elapsed);
     this.tapeDeck.update(dt);
+    this.photoWall?.update(dt);
     this.keycapRig?.update(dt);
     this.penHolder?.update(dt);
     this.cassettePlayer?.update(dt);
@@ -1971,6 +2073,8 @@ export class DeskExperience {
       this.booksDecor.removeFromParent();
       this.booksDecor = null;
     }
+    this.photoWall?.dispose();
+    this.photoWall = null;
     this.deskLamp?.dispose();
     this.deskLamp = null;
     this.wallClock?.dispose();

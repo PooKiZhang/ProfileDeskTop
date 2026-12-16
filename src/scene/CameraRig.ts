@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { SITE_CONFIG } from '../config/siteConfig';
 
-export type CameraMode = 'desk' | 'monitor' | 'calculator' | 'deck' | 'resume' | 'floppies';
+export type CameraMode = 'desk' | 'monitor' | 'calculator' | 'deck' | 'resume' | 'floppies' | 'photowall';
 
 interface OrbitLimits {
   minDist: number;
@@ -31,6 +31,8 @@ export class CameraRig {
   private readonly resumeTarget = new THREE.Vector3();
   private readonly floppiesPos = new THREE.Vector3();
   private readonly floppiesTarget = new THREE.Vector3();
+  private readonly photoWallPos = new THREE.Vector3();
+  private readonly photoWallTarget = new THREE.Vector3();
 
   private currentPos = new THREE.Vector3().copy(this.deskPos);
   private currentTarget = new THREE.Vector3().copy(this.deskTarget);
@@ -521,6 +523,19 @@ export class CameraRig {
     this.onModeChange?.('floppies');
   }
 
+  /** 照片墙第二阶段特写：正面对软木板，支持悬停单张拍立得并点击查看大图 */
+  public goToPhotoWall(pos: THREE.Vector3, target: THREE.Vector3, fov: number, duration = 0.68): void {
+    if (this.mode === 'photowall') return;
+    this.mode = 'photowall';
+    this.isDraggingOrbit = false;
+    this.deskPointFocused = false;
+    this.focusProgress = 1;
+    this.photoWallPos.copy(pos);
+    this.photoWallTarget.copy(target);
+    this.startTransition(pos, target, fov, duration);
+    this.onModeChange?.('photowall');
+  }
+
   /** 档案袋特写：机位由调用方按纸张大小算好传进来 */
   public goToResume(pos: THREE.Vector3, target: THREE.Vector3, fov: number, duration = 0.72): void {
     if (this.mode === 'resume') return;
@@ -683,6 +698,9 @@ export class CameraRig {
     } else if (this.mode === 'floppies') {
       this.currentPos.lerp(this.floppiesPos, Math.min(1, dt * 8));
       this.currentTarget.lerp(this.floppiesTarget, Math.min(1, dt * 8));
+    } else if (this.mode === 'photowall') {
+      this.currentPos.lerp(this.photoWallPos, Math.min(1, dt * 8));
+      this.currentTarget.lerp(this.photoWallTarget, Math.min(1, dt * 8));
     }
 
     this.camera.position.copy(this.currentPos);

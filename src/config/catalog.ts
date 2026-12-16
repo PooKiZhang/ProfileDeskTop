@@ -7,6 +7,7 @@ import type {
   DesktopNode,
   RemoteAmbientTrack,
   RemoteFloppy,
+  RemotePhotoItem,
   RemoteResume,
   SiteProfile,
 } from '../types/catalog';
@@ -14,6 +15,7 @@ import type {
 let projects: ProjectItem[] = [...BUILTIN_PROJECTS];
 let tapes: TapeSpec[] = [...BUILTIN_TAPES];
 let ambientTracks: RemoteAmbientTrack[] = [];
+let photoWall: RemotePhotoItem[] = [];
 let resumePdf: RemoteResume | null = null;
 let desktopFiles: DesktopNode[] = [];
 
@@ -41,6 +43,7 @@ let siteProfile: SiteProfile = getDefaultSiteProfile();
 export const getProjects = (): ProjectItem[] => projects;
 export const getTapes = (): TapeSpec[] => tapes;
 export const getAmbientTracks = (): RemoteAmbientTrack[] => ambientTracks;
+export const getPhotoWall = (): RemotePhotoItem[] => photoWall;
 export const getResumePdf = (): RemoteResume | null => resumePdf;
 export const getDesktopFiles = (): DesktopNode[] => desktopFiles;
 export const getSiteProfile = (): SiteProfile => siteProfile;
@@ -108,6 +111,7 @@ export async function loadCatalog(): Promise<void> {
     projects = data.floppies.map(floppyToProject);
     tapes = data.tapes.map(tapeFromRemote);
     ambientTracks = Array.isArray(data.ambientTracks) ? data.ambientTracks : [];
+    photoWall = Array.isArray(data.photoWall) ? data.photoWall : [];
     // 后台传过简历 PDF 就贴 PDF，没传就保持内置那份文字排版
     resumePdf = data.resume && typeof data.resume.pdfUrl === 'string' ? data.resume : null;
     desktopFiles = Array.isArray(data.desktopFiles) ? data.desktopFiles : [];

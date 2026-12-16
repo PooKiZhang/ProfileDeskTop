@@ -77,16 +77,16 @@
       "role": "产品经理 / 设计 / 开发",
       "summary": "小玩家是面向学前及小学儿童家长的互动学习游戏平台：家长与 AI 对话即可生成分龄益智游戏，支持项目保存、Skill 管理与版本试玩，作品经审核后可在社区分享，也能发现并使用其他家庭发布的作品。",
       "accentColor": "#2f6fed",
-      "coverUrl": "/uploads/cover/mxlvc40p-c001132c.png",
+      "coverUrl": "/uploads/cover/mxlvc40p-c001132c.webp",
       "coverFit": "contain",
       "pages": [
-        "/uploads/page/mxlv6ckr-2e5522ef.png",
-        "/uploads/page/mxlv6cm9-886c8e1b.png",
-        "/uploads/page/mxlv6cit-6f282c32.png",
-        "/uploads/page/mxlv6cgw-0c84b807.png",
-        "/uploads/page/mxlv6cnq-2cdee219.png"
+        "/uploads/page/mxlv6ckr-2e5522ef.webp",
+        "/uploads/page/mxlv6cm9-886c8e1b.webp",
+        "/uploads/page/mxlv6cit-6f282c32.webp",
+        "/uploads/page/mxlv6cgw-0c84b807.webp",
+        "/uploads/page/mxlv6cnq-2cdee219.webp"
       ],
-      "linkUrl": "http://192.168.1.21:4174/#/home",
+      "linkUrl": null,
       "linkLabel": "立即访问",
       "highlight": "",
       "tags": [
@@ -99,27 +99,27 @@
       "metrics": [],
       "gallery": [
         {
-          "image": "/uploads/page/mxlv6ckr-2e5522ef.png",
+          "image": "/uploads/page/mxlv6ckr-2e5522ef.webp",
           "title": "",
           "caption": ""
         },
         {
-          "image": "/uploads/page/mxlv6cm9-886c8e1b.png",
+          "image": "/uploads/page/mxlv6cm9-886c8e1b.webp",
           "title": "",
           "caption": ""
         },
         {
-          "image": "/uploads/page/mxlv6cit-6f282c32.png",
+          "image": "/uploads/page/mxlv6cit-6f282c32.webp",
           "title": "",
           "caption": ""
         },
         {
-          "image": "/uploads/page/mxlv6cgw-0c84b807.png",
+          "image": "/uploads/page/mxlv6cgw-0c84b807.webp",
           "title": "",
           "caption": ""
         },
         {
-          "image": "/uploads/page/mxlv6cnq-2cdee219.png",
+          "image": "/uploads/page/mxlv6cnq-2cdee219.webp",
           "title": "",
           "caption": ""
         }
@@ -144,7 +144,7 @@
       "published": true,
       "order": 0,
       "createdAt": 1796904759115,
-      "updatedAt": 1797167854894
+      "updatedAt": 1797231395659
     }
   ],
   "ambientTracks": [
@@ -233,6 +233,104 @@
       "order": 4,
       "createdAt": 1797171734079,
       "updatedAt": 1797171734079
+    },
+    {
+      "id": "df_f0d84ff800",
+      "parentId": null,
+      "name": "微微招聘改版",
+      "kind": "folder",
+      "fileUrl": null,
+      "fileName": null,
+      "fileSize": 0,
+      "textContent": "",
+      "published": true,
+      "order": 5,
+      "createdAt": 1797215437849,
+      "updatedAt": 1797215437849
+    },
+    {
+      "id": "df_c0f732f390",
+      "parentId": "df_f0d84ff800",
+      "name": "1.png",
+      "kind": "image",
+      "fileUrl": "/uploads/desktop/mxmnoqc6-4fe10363.png",
+      "fileName": "1.png",
+      "fileSize": 1372161,
+      "textContent": "",
+      "published": true,
+      "order": 6,
+      "createdAt": 1797215468408,
+      "updatedAt": 1797215468408
+    },
+    {
+      "id": "df_6f1d95936b",
+      "parentId": "df_f0d84ff800",
+      "name": "2.jpg",
+      "kind": "image",
+      "fileUrl": "/uploads/desktop/mxmnoqti-dab1f8fb.jpg",
+      "fileName": "2.jpg",
+      "fileSize": 1788819,
+      "textContent": "",
+      "published": true,
+      "order": 7,
+      "createdAt": 1797215468787,
+      "updatedAt": 1797215468787
+    },
+    {
+      "id": "df_258cf5bc83",
+      "parentId": "df_f0d84ff800",
+      "name": "3.jpg",
+      "kind": "image",
+      "fileUrl": "/uploads/desktop/mxmnor16-32dc3780.jpg",
+      "fileName": "3.jpg",
+      "fileSize": 1781480,
+      "textContent": "",
+      "published": true,
+      "order": 8,
+      "createdAt": 1797215469309,
+      "updatedAt": 1797215469309
+    },
+    {
+      "id": "df_82f1c160da",
+      "parentId": "df_f0d84ff800",
+      "name": "4.jpg",
+      "kind": "image",
+      "fileUrl": "/uploads/desktop/mxmnore5-d7616ce2.jpg",
+      "fileName": "4.jpg",
+      "fileSize": 928809,
+      "textContent": "",
+      "published": true,
+      "order": 9,
+      "createdAt": 1797215469530,
+      "updatedAt": 1797215469530
+    },
+    {
+      "id": "df_026d6a71ae",
+      "parentId": "df_f0d84ff800",
+      "name": "5.jpg",
+      "kind": "image",
+      "fileUrl": "/uploads/desktop/mxmnos5n-a717fee2.jpg",
+      "fileName": "5.jpg",
+      "fileSize": 6053780,
+      "textContent": "",
+      "published": true,
+      "order": 10,
+      "createdAt": 1797215470523,
+      "updatedAt": 1797215470523
+    },
+    {
+      "id": "df_c56c92a515",
+      "parentId": "df_f0d84ff800",
+      "name": "6.jpg",
+      "kind": "image",
+      "fileUrl": "/uploads/desktop/mxmnosaq-85ed5aa5.jpg",
+      "fileName": "6.jpg",
+      "fileSize": 711945,
+      "textContent": "",
+      "published": true,
+      "order": 11,
+      "createdAt": 1797215470701,
+      "updatedAt": 1797215470701
     }
   ],
   "profile": {
@@ -241,7 +339,7 @@
     "status": "正在寻找 AI产品经理 · 北京",
     "city": "北京",
     "intro": "8 年+ 产品与体验设计经验，完整走过 UI → 交互 → 产品：既有视觉与规范意识，也有交互方法论沉淀，近 4 年以产品视角对业务结果负责，能独立闭环「需求洞察 → 方案设计 → 落地验证 → 数据迭代」。",
-    "avatarUrl": "/uploads/cover/mxlw3mcv-7ea9c408.png",
+    "avatarUrl": "/uploads/cover/mxlw3mcv-7ea9c408.webp",
     "email": "2814039185@qq.com",
     "wechat": "",
     "phone": "15236290644",

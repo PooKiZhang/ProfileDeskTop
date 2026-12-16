@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { getProjectById, getResumePdf, getSiteProfile } from '../config/catalog';
 import type { ProjectItem } from '../config/projects';
 import { PROFILE } from '../config/profile';
-import { loadPdfCanvases } from '../config/resumePdf';
 import { getDesktopItems, TRASH_ITEM, type DesktopItem, type DesktopItemKind } from '../config/desktop';
 import type { FloppyPhase } from './FloppyDeckController';
 
@@ -1074,15 +1073,24 @@ export class CrtDisplayRenderer {
       if (item.fileUrl && !this.pdfCache.has(item.fileUrl)) {
         const pdfUrl = item.fileUrl;
         this.pdfCache.set(pdfUrl, 'loading');
-        void loadPdfCanvases(pdfUrl, 80, 1120, (partialPages, total) => {
-          this.pdfCache.set(pdfUrl, [...partialPages]);
-          this.pdfProgress.set(pdfUrl, { loaded: partialPages.length, total });
-          this.markDirty();
-        }).then((canvases) => {
-          this.pdfCache.set(pdfUrl, canvases.length > 0 ? canvases : 'error');
-          this.pdfProgress.delete(pdfUrl);
-          this.markDirty();
-        });
+        void import('../config/resumePdf')
+          .then(({ loadPdfCanvases }) =>
+            loadPdfCanvases(pdfUrl, 80, 1120, (partialPages, total) => {
+              this.pdfCache.set(pdfUrl, [...partialPages]);
+              this.pdfProgress.set(pdfUrl, { loaded: partialPages.length, total });
+              this.markDirty();
+            })
+          )
+          .then((canvases) => {
+            this.pdfCache.set(pdfUrl, canvases.length > 0 ? canvases : 'error');
+            this.pdfProgress.delete(pdfUrl);
+            this.markDirty();
+          })
+          .catch(() => {
+            this.pdfCache.set(pdfUrl, 'error');
+            this.pdfProgress.delete(pdfUrl);
+            this.markDirty();
+          });
       }
       this.openWindow({ key, kind: 'pdf', title: item.label, w: 680, h: 560, item, project: null, fromTape: false });
       return;

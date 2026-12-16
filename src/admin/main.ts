@@ -3,6 +3,7 @@ import { api, ApiError } from './api';
 import { inkOn, loadImage, mix } from '../config/art';
 import { getDefaultSiteProfile } from '../config/catalog';
 import { paintFloppyFace } from '../config/floppyArt';
+import { openImageCropper } from './imageCropper';
 import { paintTapeLabel, tapeFromRemote, type TapeSpec } from '../config/tapeArt';
 import {
   CATALOG_LIMITS,
@@ -13,6 +14,7 @@ import {
   type ProjectMetric,
   type RemoteAmbientTrack,
   type RemoteFloppy,
+  type RemotePhotoItem,
   type RemoteResume,
   type RemoteTape,
   type SiteProfile,
@@ -25,11 +27,12 @@ import {
  *   - 软盘项目：管理桌面软盘封面 + 项目图文
  *   - 磁带音乐：管理桌面磁带封面 + MP3
  *   - 背景音乐：多轨环境音上传、独立调音量与实时混音试听
+ *   - 照片墙：上传 3:4 裁切拍立得照片，钉在 3D 软木板上（最多 10 张）
  *   - 个人简历：上传档案袋 A4 PDF
  *   - 账号安全：修改管理员密码
  */
 
-type Tab = 'desktop' | 'floppies' | 'tapes' | 'ambient' | 'profile' | 'resume' | 'password';
+type Tab = 'desktop' | 'floppies' | 'tapes' | 'ambient' | 'photoWall' | 'profile' | 'resume' | 'password';
 type Kind = 'tape' | 'floppy';
 
 interface TapeDraft {
@@ -89,6 +92,7 @@ const state = {
   ambientTracks: [] as RemoteAmbientTrack[],
   ambientPreviewing: false,
   ambientDirtyIds: new Set<string>(),
+  photoWall: [] as RemotePhotoItem[],
   resume: null as RemoteResume | null,
   desktopFiles: [] as DesktopNode[],
   profile: getDefaultSiteProfile() as SiteProfile,
@@ -173,16 +177,19 @@ async function prepareImage(file: File, maxEdge: number): Promise<Blob> {
     if (!img) throw new Error(`「${file.name}」读不出来，换一张图试试`);
     const w = img.naturalWidth;
     const h = img.naturalHeight;
-    if (w <= maxEdge && h <= maxEdge && file.size <= 1.5 * 1024 * 1024) return file;
+    // 已经足够小且无需缩放的图片直接保留；其余统一转 WebP，避免大图 PNG 拖慢前台。
+    if (w <= maxEdge && h <= maxEdge && file.size <= 300 * 1024) return file;
     const scale = Math.min(1, maxEdge / Math.max(w, h));
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(w * scale);
     canvas.height = Math.round(h * scale);
     const ctx = canvas.getContext('2d')!;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    const type = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, 0.9));
-    return blob ?? file;
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', 0.84));
+    if (!blob) throw new Error(`「${file.name}」压缩失败，请换一张图片重试`);
+    return new File([blob], `${file.name.replace(/\.[^.]+$/, '') || 'image'}.webp`, { type: 'image/webp' });
   } finally {
     URL.revokeObjectURL(objectUrl);
   }
@@ -280,6 +287,12 @@ function render(): void {
       label: '背景音乐',
       badge: `${state.ambientTracks.length}/${CATALOG_LIMITS.ambientTracks}`,
     },
+    {
+      tab: 'photoWall',
+      icon: '📷',
+      label: '照片墙',
+      badge: `${state.photoWall.length}/${CATALOG_LIMITS.photoWall}`,
+    },
     { tab: 'profile', icon: '👤', label: '关于与经历', badge: `${state.profile.jobs.length}段` },
     { tab: 'resume', icon: '📄', label: '个人简历', badge: state.resume ? 'PDF' : '未传' },
     { tab: 'password', icon: '🔐', label: '账号安全', badge: '' },
@@ -348,6 +361,8 @@ function mainTabHtml(): string {
       return tapeListHtml();
     case 'ambient':
       return ambientSectionHtml();
+    case 'photoWall':
+      return photoWallSectionHtml();
     case 'profile':
       return profileFormHtml();
     case 'resume':
@@ -355,6 +370,56 @@ function mainTabHtml(): string {
     case 'password':
       return passwordFormHtml();
   }
+}
+
+function photoWallSectionHtml(): string {
+  const photos = state.photoWall;
+  const full = photos.length >= CATALOG_LIMITS.photoWall;
+  const cards = photos
+    .map(
+      (ph, idx) => `
+      <li class="adm-photo-card">
+        <div class="adm-polaroid-preview">
+          <img src="${esc(ph.imageUrl)}" alt="${esc(ph.caption || `照片 ${idx + 1}`)}" loading="lazy" />
+          <div class="adm-polaroid-cap">${esc(ph.caption || `#${String(idx + 1).padStart(2, '0')}`)}</div>
+        </div>
+        <input
+          type="text"
+          value="${esc(ph.caption)}"
+          maxlength="40"
+          placeholder="拍立得底部配文（可选，回车或失焦保存）"
+          data-photo-caption="${ph.id}"
+        />
+        <div class="adm-photo-actions">
+          <div>
+            <button type="button" class="adm-icon" data-act="photo-up" data-id="${ph.id}" ${idx === 0 ? 'disabled' : ''} title="前移">←</button>
+            <button type="button" class="adm-icon" data-act="photo-down" data-id="${ph.id}" ${idx === photos.length - 1 ? 'disabled' : ''} title="后移">→</button>
+          </div>
+          <button type="button" class="adm-chip danger" data-act="photo-del" data-id="${ph.id}">删除</button>
+        </div>
+      </li>
+    `
+    )
+    .join('');
+
+  return `
+    <div class="adm-section">
+      <div class="adm-section-head">
+        <h2>软木板照片墙 <span class="adm-count">${photos.length} / ${CATALOG_LIMITS.photoWall}</span></h2>
+        <div class="adm-head-actions">
+          <label class="adm-btn primary ${full ? 'is-disabled' : ''}">
+            + 上传照片 (3:4 裁切)
+            <input type="file" accept="image/*" data-upload="photo-wall" ${full ? 'disabled' : ''} hidden />
+          </label>
+        </div>
+      </div>
+      <p class="adm-muted">上传照片后可自由拖动与缩放进行 3:4 比例裁切并自动轻量化压缩（600×800）；前台 3D 书桌上方的软木板会用拍立得相纸 + 图钉的方式展示，最多 ${CATALOG_LIMITS.photoWall} 张。</p>
+      ${state.uploading ? `<p class="adm-uploading">${esc(state.uploading)}</p>` : ''}
+      <ul class="adm-photo-grid">
+        ${cards || '<li class="adm-empty" style="grid-column:1/-1">照片墙还没有照片。点击右上角「+ 上传照片 (3:4 裁切)」添加第一张拍立得吧。</li>'}
+      </ul>
+    </div>
+  `;
 }
 
 function ambientSectionHtml(): string {
@@ -1170,6 +1235,7 @@ async function refresh(): Promise<void> {
   state.floppies = data.floppies;
   state.ambientTracks = data.ambientTracks ?? [];
   state.ambientDirtyIds.clear();
+  state.photoWall = data.photoWall ?? [];
   state.resume = data.resume ?? null;
   state.desktopFiles = data.desktopFiles ?? [];
   state.profile = data.profile ? { ...getDefaultSiteProfile(), ...data.profile } : getDefaultSiteProfile();
@@ -1214,6 +1280,230 @@ function syncAmbientPreviewAudio(): void {
       audio.src = '';
       ambientAudioMap.delete(id);
     }
+  }
+}
+
+/** 打开 3:4 可视化裁切弹窗，拖动/缩放选区后压缩为 600×800 JPEG 上传 */
+async function openPhotoCropper(file: File): Promise<void> {
+  if (state.photoWall.length >= CATALOG_LIMITS.photoWall) {
+    showMessage(`照片墙最多 ${CATALOG_LIMITS.photoWall} 张照片`, 'error');
+    return;
+  }
+  const objectUrl = URL.createObjectURL(file);
+  const img = await loadImage(objectUrl);
+  if (!img) {
+    URL.revokeObjectURL(objectUrl);
+    showMessage(`「${file.name}」无法读取，请换一张图片`, 'error');
+    return;
+  }
+
+  const stageW = 270;
+  const stageH = 360; // 严格 3:4
+  const natW = img.naturalWidth;
+  const natH = img.naturalHeight;
+  const minScale = Math.max(stageW / natW, stageH / natH);
+  let zoom = 1;
+  let offsetX = (stageW - natW * minScale) / 2;
+  let offsetY = (stageH - natH * minScale) / 2;
+
+  const clampOffsets = () => {
+    const drawW = natW * minScale * zoom;
+    const drawH = natH * minScale * zoom;
+    offsetX = Math.min(0, Math.max(stageW - drawW, offsetX));
+    offsetY = Math.min(0, Math.max(stageH - drawH, offsetY));
+  };
+  clampOffsets();
+
+  const backdrop = document.createElement('div');
+  backdrop.className = 'adm-crop-backdrop';
+  backdrop.innerHTML = `
+    <div class="adm-crop-dialog" role="dialog" aria-modal="true" aria-label="3:4 照片裁切">
+      <div class="adm-crop-head">
+        <h3>3:4 拍立得照片裁切</h3>
+        <button type="button" class="adm-icon" data-crop-close title="关闭">×</button>
+      </div>
+      <div class="adm-crop-stage-wrap">
+        <div class="adm-crop-stage" data-crop-stage>
+          <img src="${objectUrl}" alt="裁切预览" data-crop-img />
+          <div class="adm-crop-grid" aria-hidden="true"></div>
+        </div>
+      </div>
+      <div class="adm-crop-controls">
+        <div class="adm-crop-zoom-row">
+          <span>缩放</span>
+          <input type="range" min="100" max="300" step="1" value="100" data-crop-zoom />
+          <span data-crop-zoom-label style="width:42px;text-align:right">100%</span>
+        </div>
+        <label class="adm-field" style="margin:0">
+          <span>拍立得底部配文（可选）</span>
+          <input type="text" maxlength="40" placeholder="例如：2026 · 夜晚书桌" data-crop-caption />
+        </label>
+      </div>
+      <div class="adm-crop-foot">
+        <button type="button" class="adm-btn ghost" data-crop-close>取消</button>
+        <button type="button" class="adm-btn primary" data-crop-confirm>裁切并保存</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(backdrop);
+
+  const stageEl = backdrop.querySelector<HTMLElement>('[data-crop-stage]')!;
+  const imgEl = backdrop.querySelector<HTMLImageElement>('[data-crop-img]')!;
+  const zoomInput = backdrop.querySelector<HTMLInputElement>('[data-crop-zoom]')!;
+  const zoomLabel = backdrop.querySelector<HTMLElement>('[data-crop-zoom-label]')!;
+  const capInput = backdrop.querySelector<HTMLInputElement>('[data-crop-caption]')!;
+  const confirmBtn = backdrop.querySelector<HTMLButtonElement>('[data-crop-confirm]')!;
+
+  const syncImg = () => {
+    const scale = minScale * zoom;
+    imgEl.style.width = `${natW * scale}px`;
+    imgEl.style.height = `${natH * scale}px`;
+    imgEl.style.transform = `translate3d(${offsetX}px, ${offsetY}px, 0)`;
+    zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+  };
+  syncImg();
+
+  let dragging = false;
+  let lastX = 0;
+  let lastY = 0;
+  stageEl.addEventListener('pointerdown', (e) => {
+    dragging = true;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    stageEl.classList.add('is-dragging');
+    stageEl.setPointerCapture(e.pointerId);
+  });
+  stageEl.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    offsetX += e.clientX - lastX;
+    offsetY += e.clientY - lastY;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    clampOffsets();
+    syncImg();
+  });
+  const endDrag = () => {
+    dragging = false;
+    stageEl.classList.remove('is-dragging');
+  };
+  stageEl.addEventListener('pointerup', endDrag);
+  stageEl.addEventListener('pointercancel', endDrag);
+
+  const applyZoom = (nextZoom: number) => {
+    const clamped = Math.max(1, Math.min(3, nextZoom));
+    const prevScale = minScale * zoom;
+    const nextScale = minScale * clamped;
+    const cx = (stageW / 2 - offsetX) / prevScale;
+    const cy = (stageH / 2 - offsetY) / prevScale;
+    zoom = clamped;
+    offsetX = stageW / 2 - cx * nextScale;
+    offsetY = stageH / 2 - cy * nextScale;
+    clampOffsets();
+    zoomInput.value = String(Math.round(zoom * 100));
+    syncImg();
+  };
+
+  zoomInput.addEventListener('input', () => applyZoom(Number(zoomInput.value) / 100));
+  stageEl.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault();
+      applyZoom(zoom + (e.deltaY < 0 ? 0.12 : -0.12));
+    },
+    { passive: false }
+  );
+
+  const cleanup = () => {
+    backdrop.remove();
+    URL.revokeObjectURL(objectUrl);
+  };
+  backdrop.querySelectorAll('[data-crop-close]').forEach((b) => b.addEventListener('click', cleanup));
+
+  confirmBtn.addEventListener('click', async () => {
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = '裁切上传中…';
+    try {
+      const outW = 600;
+      const outH = 800; // 3:4 轻量高清尺寸
+      const scale = minScale * zoom;
+      const sx = Math.max(0, -offsetX / scale);
+      const sy = Math.max(0, -offsetY / scale);
+      const sw = Math.min(natW - sx, stageW / scale);
+      const sh = Math.min(natH - sy, stageH / scale);
+
+      const canvas = document.createElement('canvas');
+      canvas.width = outW;
+      canvas.height = outH;
+      const ctx = canvas.getContext('2d')!;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, outW, outH);
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH);
+
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.84));
+      if (!blob) throw new Error('裁切图片生成失败');
+
+      const imageUrl = await api.upload('page', blob, 'photo-3x4.jpg');
+      const { item: created } = await api.createPhotoItem({
+        imageUrl,
+        caption: capInput.value.trim(),
+      });
+      state.photoWall.push(created);
+      cleanup();
+      showMessage(`照片已裁切保存（${formatBytes(blob.size)}）`, 'ok');
+      render();
+    } catch (err) {
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = '裁切并保存';
+      if (handleAuthError(err)) {
+        cleanup();
+        return;
+      }
+      showMessage(errText(err), 'error');
+    }
+  });
+}
+
+async function savePhotoCaption(id: string, caption: string): Promise<void> {
+  const item = state.photoWall.find((p) => p.id === id);
+  if (!item || item.caption === caption) return;
+  try {
+    const { item: updated } = await api.updatePhotoItem(id, { imageUrl: item.imageUrl, caption });
+    const idx = state.photoWall.findIndex((p) => p.id === id);
+    if (idx >= 0) state.photoWall[idx] = updated;
+    showMessage('配文已保存', 'ok');
+    render();
+  } catch (err) {
+    if (handleAuthError(err)) return;
+    showMessage(errText(err), 'error');
+  }
+}
+
+async function movePhotoItem(id: string, delta: -1 | 1): Promise<void> {
+  const idx = state.photoWall.findIndex((p) => p.id === id);
+  const to = idx + delta;
+  if (idx < 0 || to < 0 || to >= state.photoWall.length) return;
+  const next = state.photoWall.slice();
+  next.splice(to, 0, next.splice(idx, 1)[0]);
+  try {
+    const res = await api.reorder('photoWall', next.map((p) => p.id));
+    state.photoWall = res.items as RemotePhotoItem[];
+    render();
+  } catch (err) {
+    if (handleAuthError(err)) return;
+    showMessage(errText(err), 'error');
+  }
+}
+
+async function removePhotoItem(id: string): Promise<void> {
+  if (!window.confirm('确定从照片墙删除这张照片？')) return;
+  try {
+    await api.deletePhotoItem(id);
+    state.photoWall = state.photoWall.filter((p) => p.id !== id);
+    showMessage('已删除照片', 'ok');
+    render();
+  } catch (err) {
+    if (handleAuthError(err)) return;
+    showMessage(errText(err), 'error');
   }
 }
 
@@ -1666,12 +1956,20 @@ async function move(kind: Kind, id: string, delta: number): Promise<void> {
 }
 
 async function uploadProfileAvatar(file: File): Promise<void> {
-  state.uploading = `正在上传个人照片 ${file.name}…`;
+  let cropped: File | null = null;
+  try {
+    cropped = await openImageCropper(file, 'avatar');
+  } catch (err) {
+    showMessage(errText(err), 'error');
+    return;
+  }
+  if (!cropped) return;
+  state.uploading = `正在上传个人照片 ${cropped.name}…`;
   render();
   try {
-    const url = await api.upload('cover', file, file.name);
+    const url = await api.upload('cover', cropped, cropped.name);
     state.profile.avatarUrl = url;
-    showMessage('个人照片已上传，点击底部「保存关于与经历」后生效', 'ok');
+    showMessage('头像已裁切为 512 × 512，点击底部「保存关于与经历」后生效', 'ok');
   } catch (err) {
     if (handleAuthError(err)) return;
     showMessage(errText(err), 'error');
@@ -1689,17 +1987,26 @@ async function handleFiles(kind: UploadKind, files: FileList): Promise<void> {
       showMessage(`一个项目最多 ${CATALOG_LIMITS.pages} 张图片`, 'error');
       break;
     }
-    state.uploading = `正在上传 ${file.name}…`;
-    renderEditor();
     try {
-      const blob = kind === 'audio' ? file : await prepareImage(file, kind === 'cover' ? 1400 : 2400);
-      const url = await api.upload(kind, blob, file.name);
+      let blob: Blob;
+      if (kind === 'audio') blob = file;
+      else if (kind === 'cover') {
+        const cropped = await openImageCropper(file, d.kind === 'tape' ? 'tape' : 'floppy');
+        if (!cropped) continue;
+        blob = cropped;
+      } else {
+        blob = await prepareImage(file, 1800);
+      }
+      state.uploading = `正在上传 ${file.name}…`;
+      renderEditor();
+      const url = await api.upload(kind, blob, blob instanceof File ? blob.name : file.name);
       if (state.draft !== d) return;
       if (kind === 'cover') d.data.coverUrl = url;
       else if (kind === 'audio' && d.kind === 'tape') d.data.audioUrl = url;
       else if (kind === 'page' && d.kind === 'floppy') {
         d.data.gallery.push({ image: url, title: '', caption: '' });
       }
+      if (kind === 'cover') showMessage('封面已按比例裁切并压缩，保存后生效', 'ok');
     } catch (err) {
       if (handleAuthError(err)) return;
       showMessage(errText(err), 'error');
@@ -1755,6 +2062,12 @@ root.addEventListener('click', (e) => {
     void saveAllAmbientTracks();
   } else if (act === 'ambient-del') {
     void removeAmbientTrack(id);
+  } else if (act === 'photo-up') {
+    void movePhotoItem(id, -1);
+  } else if (act === 'photo-down') {
+    void movePhotoItem(id, 1);
+  } else if (act === 'photo-del') {
+    void removePhotoItem(id);
   } else if (act === 'df-new-folder') {
     startDesktopDraft('folder', null);
   } else if (act === 'df-new-text') {
@@ -1957,10 +2270,16 @@ root.addEventListener('input', (e) => {
 
 root.addEventListener('change', (e) => {
   const el = e.target as HTMLInputElement;
+  const photoCapId = el.dataset.photoCaption;
+  if (photoCapId) {
+    void savePhotoCaption(photoCapId, el.value.trim());
+    return;
+  }
   const uploadType = el.dataset.upload;
   if (uploadType && el.files && el.files.length > 0) {
     if (uploadType === 'pdf') void uploadResume(el.files[0]);
     else if (uploadType === 'profile-avatar') void uploadProfileAvatar(el.files[0]);
+    else if (uploadType === 'photo-wall') void openPhotoCropper(el.files[0]);
     else if (uploadType === 'ambient') void uploadAmbientTracks(Array.from(el.files));
     else if (uploadType === 'desktop') void uploadDesktopFiles(Array.from(el.files));
     else if (uploadType === 'desktop-replace') void replaceDesktopDraftFile(el.files[0]);

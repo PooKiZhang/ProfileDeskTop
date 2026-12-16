@@ -33,7 +33,7 @@ const SESSION_TTL = 7 * 24 * 3600 * 1000;
 const ADMIN_HEADER = 'x-desk-admin';
 
 /** 容量上限：后台磁带 15 盘（加内置 5 盘，5 盘一盒、最多排 4 盒）；后台软盘 12 张（加内置 3 张，桌上一摞）；桌面文件 120 项 */
-const LIMITS = { tapes: 15, floppies: 5, ambientTracks: 12, pages: 40, desktopFiles: 120 };
+const LIMITS = { tapes: 15, floppies: 5, ambientTracks: 12, photoWall: 10, pages: 40, desktopFiles: 120 };
 const UPLOAD_KINDS = {
   cover: { dir: 'cover', max: 12 * 1024 * 1024, group: 'image' },
   page: { dir: 'page', max: 12 * 1024 * 1024, group: 'image' },
@@ -186,8 +186,8 @@ const MIME = {
   '.pdf': 'application/pdf',
 };
 
-/** 发文件：支持 Range（Safari 的 <audio> 拖进度必须有 206） */
-function sendFile(req, res, filePath, { immutable = false } = {}) {
+/** 发文件：支持 Range（Safari 的 <audio> 拖进度必须有 206）、ETag 与静态资源缓存 */
+function sendFile(req, res, filePath, { immutable = false, cacheable = false } = {}) {
   let stat;
   try {
     stat = fs.statSync(filePath);
@@ -198,12 +198,26 @@ function sendFile(req, res, filePath, { immutable = false } = {}) {
   }
 
   const type = MIME[path.extname(filePath).toLowerCase()] ?? 'application/octet-stream';
+  const etag = `"${stat.size.toString(16)}-${Math.round(stat.mtimeMs).toString(16)}"`;
   const headers = {
     'content-type': type,
     'accept-ranges': 'bytes',
     'x-content-type-options': 'nosniff',
-    'cache-control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
+    etag,
+    'last-modified': stat.mtime.toUTCString(),
+    'cache-control': immutable
+      ? 'public, max-age=31536000, immutable'
+      : cacheable
+        ? 'public, max-age=2592000, stale-while-revalidate=86400'
+        : 'no-cache',
   };
+
+  const validators = String(req.headers['if-none-match'] ?? '').split(/\s*,\s*/);
+  if (validators.includes(etag)) {
+    res.writeHead(304, headers);
+    res.end();
+    return;
+  }
 
   const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
   if (range) {
@@ -245,14 +259,23 @@ function sendFile(req, res, filePath, { immutable = false } = {}) {
 // ———————————————————— 目录存储 ————————————————————
 
 function emptyDb() {
-  return { version: 1, tapes: [], floppies: [], ambientTracks: [], resume: null, desktopFiles: [], profile: null };
+  return {
+    version: 1,
+    tapes: [],
+    floppies: [],
+    ambientTracks: [],
+    photoWall: [],
+    resume: null,
+    desktopFiles: [],
+    profile: null,
+  };
 }
 
 function loadDb() {
   try {
     const raw = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
     const db = emptyDb();
-    for (const key of ['tapes', 'floppies', 'ambientTracks', 'desktopFiles']) {
+    for (const key of ['tapes', 'floppies', 'ambientTracks', 'photoWall', 'desktopFiles']) {
       if (Array.isArray(raw[key])) db[key] = raw[key].filter((item) => item && typeof item.id === 'string');
     }
     if (raw.resume && typeof raw.resume === 'object') db.resume = raw.resume;
@@ -296,6 +319,9 @@ function referencedUrls() {
   for (const a of db.ambientTracks) {
     if (a.audioUrl) urls.add(a.audioUrl);
   }
+  for (const ph of db.photoWall) {
+    if (ph.imageUrl) urls.add(ph.imageUrl);
+  }
   if (db.resume?.pdfUrl) urls.add(db.resume.pdfUrl);
   if (db.profile?.avatarUrl) urls.add(db.profile.avatarUrl);
   for (const d of db.desktopFiles) {
@@ -322,11 +348,27 @@ async function sweepUploads(candidates) {
 function urlsOf(kind, item) {
   if (kind === 'tapes') return [item.coverUrl, item.audioUrl];
   if (kind === 'ambientTracks') return [item.audioUrl];
+  if (kind === 'photoWall') return [item.imageUrl];
   if (kind === 'desktopFiles') return [item.fileUrl];
   return [item.coverUrl, ...(item.pages ?? []), ...(item.gallery ?? []).map((g) => g?.image)];
 }
 
 // ———————————————————— 校验 ————————————————————
+
+function normPhotoItem(input, existing) {
+  const imageUrl = uploadUrl(input?.imageUrl ?? existing?.imageUrl);
+  if (!imageUrl || !/^\/uploads\/(cover|page)\//.test(imageUrl)) {
+    throw bad('照片墙条目必须包含有效的图片文件');
+  }
+  return {
+    id: existing?.id ?? newId('photo'),
+    imageUrl,
+    caption: text(input?.caption ?? existing?.caption ?? '', 40),
+    order: existing?.order ?? db.photoWall.length,
+    createdAt: existing?.createdAt ?? Date.now(),
+    updatedAt: Date.now(),
+  };
+}
 
 function normAmbientTrack(input, existing) {
   const title = text(input?.title ?? '', 60) || existing?.title || '未命名音轨';
@@ -549,6 +591,7 @@ const publicCatalog = () => ({
   tapes: sorted(db.tapes.filter((t) => t.published)).map(publicItem),
   floppies: sorted(db.floppies.filter((f) => f.published)).map(publicItem),
   ambientTracks: sorted(db.ambientTracks.filter((a) => a.enabled && a.audioUrl)).map(publicItem),
+  photoWall: sorted(db.photoWall.filter((ph) => ph.imageUrl)).map(publicItem),
   resume: db.resume,
   desktopFiles: sorted(db.desktopFiles.filter((d) => d.published)).map(publicItem),
   profile: db.profile,
@@ -762,8 +805,13 @@ async function handleApi(req, res, url) {
     requireAdmin(req);
     const body = await readJson(req);
     const kind =
-      body.kind === 'tapes' || body.kind === 'floppies' || body.kind === 'desktopFiles' ? body.kind : null;
-    if (!kind || !Array.isArray(body.ids)) throw bad('kind 只能是 tapes / floppies / desktopFiles，ids 必须是数组');
+      body.kind === 'tapes' ||
+      body.kind === 'floppies' ||
+      body.kind === 'photoWall' ||
+      body.kind === 'desktopFiles'
+        ? body.kind
+        : null;
+    if (!kind || !Array.isArray(body.ids)) throw bad('kind 只能是 tapes / floppies / photoWall / desktopFiles，ids 必须是数组');
     const rank = new Map(body.ids.map((id, i) => [id, i]));
     db[kind].forEach((item) => {
       if (rank.has(item.id)) item.order = rank.get(item.id);
@@ -786,6 +834,7 @@ async function handleApi(req, res, url) {
       tapes: sorted(db.tapes),
       floppies: sorted(db.floppies),
       ambientTracks: sorted(db.ambientTracks),
+      photoWall: sorted(db.photoWall),
       resume: db.resume,
       desktopFiles: sorted(db.desktopFiles),
       profile: db.profile,
@@ -924,6 +973,52 @@ async function handleApi(req, res, url) {
     }
   }
 
+  const photoWallMatch = /^\/api\/admin\/photo-wall(?:\/([A-Za-z0-9_-]+))?$/.exec(pathname);
+  if (photoWallMatch) {
+    guardMutation(req);
+    requireAdmin(req);
+    const id = photoWallMatch[1];
+
+    if (!id && method === 'GET') {
+      json(res, 200, { items: sorted(db.photoWall) });
+      return;
+    }
+
+    if (!id && method === 'POST') {
+      if (db.photoWall.length >= LIMITS.photoWall) {
+        throw bad(`照片墙最多 ${LIMITS.photoWall} 张照片`);
+      }
+      const item = normPhotoItem(await readJson(req), null);
+      db.photoWall.push(item);
+      await saveDb();
+      json(res, 201, { item });
+      return;
+    }
+
+    if (id) {
+      const index = db.photoWall.findIndex((item) => item.id === id);
+      if (index < 0) throw new HttpError(404, '照片不存在');
+
+      if (method === 'PUT') {
+        const before = db.photoWall[index];
+        const item = normPhotoItem(await readJson(req), before);
+        db.photoWall[index] = item;
+        await saveDb();
+        await sweepUploads(urlsOf('photoWall', before));
+        json(res, 200, { item });
+        return;
+      }
+
+      if (method === 'DELETE') {
+        const [removed] = db.photoWall.splice(index, 1);
+        await saveDb();
+        await sweepUploads(urlsOf('photoWall', removed));
+        json(res, 200, { ok: true });
+        return;
+      }
+    }
+  }
+
   const desktopMatch = /^\/api\/admin\/desktop-files(?:\/([A-Za-z0-9_-]+))?$/.exec(pathname);
   if (desktopMatch) {
     guardMutation(req);
@@ -1035,7 +1130,8 @@ function handleStatic(req, res, url) {
       ? path.join(DIST_DIR, 'admin.html')
       : path.join(DIST_DIR, 'index.html');
   }
-  sendFile(req, res, file, { immutable: decoded.startsWith('/assets/') });
+  const cacheable = ['/models/', '/textures/', '/images/', '/projects/'].some((prefix) => decoded.startsWith(prefix));
+  sendFile(req, res, file, { immutable: decoded.startsWith('/assets/'), cacheable });
 }
 
 const server = http.createServer((req, res) => {
