@@ -173,7 +173,7 @@ export class CrtDisplayRenderer {
   private readonly pageMemory = new Map<string, number>();
   private readonly scrollMemory = new Map<string, number>();
   private readonly imageCache = new Map<string, HTMLImageElement>();
-  private readonly pdfCache = new Map<string, HTMLCanvasElement[] | 'loading' | 'error'>();
+  private readonly pdfCache = new Map<string, Array<HTMLCanvasElement | HTMLImageElement> | 'loading' | 'error'>();
   private readonly pdfProgress = new Map<string, { loaded: number; total: number }>();
   private readonly audioPlayers = new Map<string, HTMLAudioElement>();
   private readonly videoPlayers = new Map<string, HTMLVideoElement>();
@@ -1070,27 +1070,56 @@ export class CrtDisplayRenderer {
       const key = `pdf:${item.id}`;
       const existing = this.windows.find((w) => w.key === key);
       if (existing) return this.bringToFront(existing);
-      if (item.fileUrl && !this.pdfCache.has(item.fileUrl)) {
-        const pdfUrl = item.fileUrl;
-        this.pdfCache.set(pdfUrl, 'loading');
-        void import('../config/resumePdf')
-          .then(({ loadPdfCanvases }) =>
-            loadPdfCanvases(pdfUrl, 80, 1120, (partialPages, total) => {
-              this.pdfCache.set(pdfUrl, [...partialPages]);
-              this.pdfProgress.set(pdfUrl, { loaded: partialPages.length, total });
+      const webpPages = item.pages && item.pages.length > 0 ? item.pages : null;
+      const cacheKey = webpPages ? `webp:${item.id}` : item.fileUrl ?? '';
+      if (cacheKey && !this.pdfCache.has(cacheKey)) {
+        this.pdfCache.set(cacheKey, 'loading');
+        if (webpPages) {
+          // 优先逐页加载预生成的 WebP 图片：无需加载 pdf.js，第 1 页秒出
+          const loaded: HTMLImageElement[] = [];
+          const total = webpPages.length;
+          this.pdfProgress.set(cacheKey, { loaded: 0, total });
+          void (async () => {
+            for (const pageUrl of webpPages) {
+              const img = await new Promise<HTMLImageElement | null>((resolve) => {
+                const el = new Image();
+                el.decoding = 'async';
+                el.onload = () => resolve(el);
+                el.onerror = () => resolve(null);
+                el.src = pageUrl;
+              });
+              if (img) {
+                loaded.push(img);
+                this.pdfCache.set(cacheKey, [...loaded]);
+                this.pdfProgress.set(cacheKey, { loaded: loaded.length, total });
+                this.markDirty();
+              }
+            }
+            this.pdfCache.set(cacheKey, loaded.length > 0 ? loaded : 'error');
+            this.pdfProgress.delete(cacheKey);
+            this.markDirty();
+          })();
+        } else if (item.fileUrl) {
+          const pdfUrl = item.fileUrl;
+          void import('../config/resumePdf')
+            .then(({ loadPdfCanvases }) =>
+              loadPdfCanvases(pdfUrl, 80, 1120, (partialPages, total) => {
+                this.pdfCache.set(cacheKey, [...partialPages]);
+                this.pdfProgress.set(cacheKey, { loaded: partialPages.length, total });
+                this.markDirty();
+              })
+            )
+            .then((canvases) => {
+              this.pdfCache.set(cacheKey, canvases.length > 0 ? canvases : 'error');
+              this.pdfProgress.delete(cacheKey);
               this.markDirty();
             })
-          )
-          .then((canvases) => {
-            this.pdfCache.set(pdfUrl, canvases.length > 0 ? canvases : 'error');
-            this.pdfProgress.delete(pdfUrl);
-            this.markDirty();
-          })
-          .catch(() => {
-            this.pdfCache.set(pdfUrl, 'error');
-            this.pdfProgress.delete(pdfUrl);
-            this.markDirty();
-          });
+            .catch(() => {
+              this.pdfCache.set(cacheKey, 'error');
+              this.pdfProgress.delete(cacheKey);
+              this.markDirty();
+            });
+        }
       }
       this.openWindow({ key, kind: 'pdf', title: item.label, w: 680, h: 560, item, project: null, fromTape: false });
       return;
@@ -2343,8 +2372,9 @@ export class CrtDisplayRenderer {
   private drawPdfWindow(win: Win, b: Rect): void {
     const ctx = this.ctx;
     const ch = b.h;
-    const url = win.item?.fileUrl ?? '';
-    const entry = url ? this.pdfCache.get(url) : undefined;
+    const cacheKey =
+      win.item?.pages && win.item.pages.length > 0 ? `webp:${win.item.id}` : win.item?.fileUrl ?? '';
+    const entry = cacheKey ? this.pdfCache.get(cacheKey) : undefined;
     const pages = Array.isArray(entry) ? entry : null;
 
     ctx.save();
@@ -2358,9 +2388,13 @@ export class CrtDisplayRenderer {
       const pad = 16;
       const pageGap = 16;
       const cw = b.w - 16 - pad * 2;
-      const prog = url ? this.pdfProgress.get(url) : undefined;
+      const prog = cacheKey ? this.pdfProgress.get(cacheKey) : undefined;
       const loadingTailH = prog && prog.loaded < prog.total ? 36 : 0;
-      const heights = pages.map((pg) => pg.height * (cw / Math.max(1, pg.width)));
+      const heights = pages.map((pg) => {
+        const pw = pg instanceof HTMLImageElement ? pg.naturalWidth : pg.width;
+        const ph = pg instanceof HTMLImageElement ? pg.naturalHeight : pg.height;
+        return ph * (cw / Math.max(1, pw));
+      });
       const totalH =
         pad * 2 +
         heights.reduce((sum, h) => sum + h, 0) +

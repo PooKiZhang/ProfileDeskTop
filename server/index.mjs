@@ -323,9 +323,11 @@ function referencedUrls() {
     if (ph.imageUrl) urls.add(ph.imageUrl);
   }
   if (db.resume?.pdfUrl) urls.add(db.resume.pdfUrl);
+  for (const p of db.resume?.pages ?? []) urls.add(p);
   if (db.profile?.avatarUrl) urls.add(db.profile.avatarUrl);
   for (const d of db.desktopFiles) {
     if (d.fileUrl) urls.add(d.fileUrl);
+    for (const p of d.pages ?? []) urls.add(p);
   }
   return urls;
 }
@@ -349,7 +351,7 @@ function urlsOf(kind, item) {
   if (kind === 'tapes') return [item.coverUrl, item.audioUrl];
   if (kind === 'ambientTracks') return [item.audioUrl];
   if (kind === 'photoWall') return [item.imageUrl];
-  if (kind === 'desktopFiles') return [item.fileUrl];
+  if (kind === 'desktopFiles') return [item.fileUrl, ...(item.pages ?? [])];
   return [item.coverUrl, ...(item.pages ?? []), ...(item.gallery ?? []).map((g) => g?.image)];
 }
 
@@ -558,7 +560,19 @@ function normDesktopFile(input, existing) {
   }
 
   let fileUrl = null;
-  if (kind !== 'folder' && kind !== 'text') {
+  let pages = [];
+  if (kind === 'pdf') {
+    if (Array.isArray(input.pages)) {
+      pages = input.pages
+        .map((p) => uploadUrl(p))
+        .filter((u) => u && /^\/uploads\/(page|desktop)\//.test(u))
+        .slice(0, 120);
+    } else if (existing?.pages) {
+      pages = existing.pages.slice(0, 120);
+    }
+    fileUrl = uploadUrl(input.fileUrl);
+    if (!fileUrl && pages.length === 0) throw bad('PDF 需要先上传或转换为 WebP 页图');
+  } else if (kind !== 'folder' && kind !== 'text') {
     fileUrl = uploadUrl(input.fileUrl);
     if (!fileUrl) throw bad('媒体文件需要先上传');
   }
@@ -569,6 +583,7 @@ function normDesktopFile(input, existing) {
     name,
     kind,
     fileUrl,
+    ...(kind === 'pdf' && pages.length > 0 ? { pages } : {}),
     fileName: kind === 'folder' || kind === 'text' ? null : text(input.fileName ?? '', 120) || name,
     fileSize: kind === 'folder' || kind === 'text' ? 0 : Math.max(0, Number(input.fileSize) || 0),
     textContent: kind === 'text' && typeof input.textContent === 'string' ? input.textContent.slice(0, 8000) : '',
@@ -602,13 +617,19 @@ const publicCatalog = () => ({
 /** 纯文本：空白折叠 + 长度封顶 */
 const para = (value, max) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 
-/** 简历就是一份 PDF：只认站内 /uploads/pdf/ 下的地址 */
+/** 简历：保留原 PDF（供下载），并可选附带预先转好的 WebP 预览页（供 3D 档案袋极速贴图） */
 function normResume(input) {
   const pdfUrl = typeof input?.pdfUrl === 'string' ? input.pdfUrl.trim() : '';
   if (!pdfUrl) throw bad('简历需要一份 PDF');
   if (!/^\/uploads\/pdf\/[A-Za-z0-9._-]+\.pdf$/i.test(pdfUrl)) throw bad('简历只接受上传的 PDF 文件');
   const fileName = para(input.fileName, 80).replace(/[\\/]/g, '') || '简历.pdf';
-  return { pdfUrl, fileName };
+  const pages = Array.isArray(input.pages)
+    ? input.pages
+        .map((p) => uploadUrl(p))
+        .filter((u) => u && /^\/uploads\/page\/[A-Za-z0-9._-]+$/i.test(u))
+        .slice(0, 6)
+    : [];
+  return pages.length > 0 ? { pdfUrl, fileName, pages } : { pdfUrl, fileName };
 }
 
 // ———————————————————— 登录 ————————————————————
@@ -867,8 +888,10 @@ async function handleApi(req, res, url) {
       return;
     }
     if (method === 'PUT') {
+      const oldUrls = [db.resume?.pdfUrl, ...(db.resume?.pages ?? [])];
       db.resume = normResume(await readJson(req));
       await saveDb();
+      await sweepUploads(oldUrls);
       json(res, 200, { resume: db.resume });
       return;
     }
@@ -877,8 +900,10 @@ async function handleApi(req, res, url) {
   if (pathname === '/api/admin/resume/reset' && method === 'POST') {
     guardMutation(req);
     requireAdmin(req);
+    const oldUrls = [db.resume?.pdfUrl, ...(db.resume?.pages ?? [])];
     db.resume = null;
     await saveDb();
+    await sweepUploads(oldUrls);
     json(res, 200, { resume: null });
     return;
   }
@@ -1050,7 +1075,7 @@ async function handleApi(req, res, url) {
         const item = normDesktopFile(await readJson(req), before);
         db.desktopFiles[index] = item;
         await saveDb();
-        await sweepUploads([before.fileUrl]);
+        await sweepUploads([before.fileUrl, ...(before.pages ?? [])]);
         json(res, 200, { item });
         return;
       }
@@ -1072,6 +1097,7 @@ async function handleApi(req, res, url) {
         db.desktopFiles = db.desktopFiles.filter((d) => {
           if (removeIds.has(d.id)) {
             if (d.fileUrl) candidateUrls.push(d.fileUrl);
+            for (const p of d.pages ?? []) candidateUrls.push(p);
             return false;
           }
           return true;

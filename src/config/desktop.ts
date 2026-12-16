@@ -18,6 +18,8 @@ export interface DesktopItem {
   items?: DesktopItem[];
   /** 媒体/文档文件地址（image/pdf/audio/video） */
   fileUrl?: string | null;
+  /** PDF 预转好的 WebP 页图列表（优先直接加载，免下载原 PDF 与 pdf.js） */
+  pages?: string[];
   /** 原始文件名 */
   fileName?: string | null;
   /** 文件大小（字节） */
@@ -60,6 +62,7 @@ function buildRemoteDesktopTree(nodes: DesktopNode[]): DesktopItem[] {
       label: node.name,
       kind: node.kind,
       fileUrl: node.fileUrl,
+      pages: node.pages,
       fileName: node.fileName,
       fileSize: node.fileSize,
       textContent: node.textContent,

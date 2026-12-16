@@ -4,6 +4,8 @@ import { inkOn, loadImage, mix } from '../config/art';
 import { getDefaultSiteProfile } from '../config/catalog';
 import { paintFloppyFace } from '../config/floppyArt';
 import { openImageCropper } from './imageCropper';
+import { extractAudioMetadata } from './audioMeta';
+import { renderPdfToWebpFiles } from './pdfToWebp';
 import { paintTapeLabel, tapeFromRemote, type TapeSpec } from '../config/tapeArt';
 import {
   CATALOG_LIMITS,
@@ -69,6 +71,7 @@ interface DesktopDraft {
   name: string;
   kind: DesktopFileKind;
   fileUrl: string | null;
+  pages?: string[];
   fileName: string | null;
   fileSize: number;
   textContent: string;
@@ -239,7 +242,8 @@ function draftTapeSpec(draft: TapeDraft): TapeSpec {
   return {
     id: 'draft',
     title: draft.title || '磁带标题',
-    shell: 0xe9e3d2,
+    shell: 0xdce2e8,
+    shellStyle: 'clear',
     bg,
     accent: mix(bg, '#ffffff', 0.45),
     ink: inkOn(bg),
@@ -653,9 +657,13 @@ function desktopFilesSectionHtml(): string {
           ${
             item.kind === 'folder'
               ? `<button type="button" class="adm-btn small primary" data-act="df-open" data-id="${item.id}">进入</button>`
-              : item.fileUrl
-                ? `<a class="adm-chip" href="${esc(item.fileUrl)}" target="_blank" rel="noopener">预览</a>`
-                : ''
+              : item.kind === 'pdf' && item.fileUrl && !(item.pages && item.pages.length > 0)
+                ? `<button type="button" class="adm-btn small primary" data-act="df-convert-pdf" data-id="${item.id}">转 WebP 省空间</button>`
+                : item.kind === 'pdf' && item.pages && item.pages.length > 0
+                  ? `<a class="adm-chip on" href="${esc(item.pages[0])}" target="_blank" rel="noopener">WebP · ${item.pages.length}页</a>`
+                  : item.fileUrl
+                    ? `<a class="adm-chip" href="${esc(item.fileUrl)}" target="_blank" rel="noopener">预览</a>`
+                    : ''
           }
           <button type="button" class="adm-chip ${item.published ? 'on' : ''}" data-act="df-toggle" data-id="${item.id}">${item.published ? '显示' : '隐藏'}</button>
           <button type="button" class="adm-icon" data-act="df-up" data-id="${item.id}" ${i === 0 ? 'disabled' : ''} title="上移">↑</button>
@@ -746,6 +754,7 @@ function desktopFilesSectionHtml(): string {
 function resumeSectionHtml(): string {
   const pdf = state.resume;
   const busy = state.uploading.includes('简历');
+  const pageCount = pdf?.pages?.length ?? 0;
   return `
     <div class="adm-section">
       <div class="adm-section-head">
@@ -756,19 +765,28 @@ function resumeSectionHtml(): string {
             : `<label class="adm-btn primary">上传 PDF<input type="file" accept="application/pdf,.pdf" data-upload="pdf" hidden /></label>`
         }
       </div>
-      <p class="adm-muted">桌面档案袋里抽出来的那几页纸。传一份 PDF 就行，前台按页渲染成 A4。</p>
+      <p class="adm-muted">上传 PDF 后自动转为 1240×1754 高清 WebP 页图供 3D 档案袋秒开，原 PDF 仅在访客点击「下载简历」时使用。</p>
       ${
         busy
-          ? '<div class="adm-uploading">正在上传简历 PDF…</div>'
+          ? `<div class="adm-uploading">${esc(state.uploading)}</div>`
           : pdf
             ? `<ul class="adm-list">
         <li class="adm-item is-active">
           <div class="adm-item-main">
             <div class="adm-item-title">${esc(pdf.fileName)}</div>
-            <div class="adm-item-meta">正在使用 · 前台档案袋里贴的就是它</div>
+            <div class="adm-item-meta">${
+              pageCount > 0
+                ? `已生成 ${pageCount} 页 WebP 极速预览 · 前台免加载 pdf.js`
+                : '尚未生成 WebP 预览图（点右侧一键转换可提速 10 倍+）'
+            }</div>
           </div>
           <div class="adm-item-actions">
-            <a class="adm-chip" href="${esc(pdf.pdfUrl)}" target="_blank" rel="noopener">查看</a>
+            ${
+              pageCount === 0
+                ? '<button type="button" class="adm-btn small primary" data-act="convert-resume">一键转 WebP</button>'
+                : '<button type="button" class="adm-btn small" data-act="convert-resume">重新生成 WebP</button>'
+            }
+            <a class="adm-chip" href="${esc(pdf.pdfUrl)}" target="_blank" rel="noopener">查看 PDF</a>
             <button type="button" class="adm-btn small danger" data-act="delete-resume">删除</button>
           </div>
         </li>
@@ -801,7 +819,7 @@ function tapeListHtml(): string {
     .map(
       (t, i) => `
       <li class="adm-item ${isEditing('tape', t.id) ? 'is-active' : ''}">
-        <canvas class="adm-thumb wide" data-thumb="tape" data-id="${t.id}" width="256" height="114"></canvas>
+        <canvas class="adm-thumb wide" data-thumb="tape" data-id="${t.id}" width="264" height="114"></canvas>
         <div class="adm-item-main">
           <div class="adm-item-title">${esc(t.title)}</div>
           <div class="adm-item-meta">${t.coverUrl ? '有封面' : '无封面'} · ${t.audioUrl ? '有 MP3' : '无音频'} · 第 ${i + 1} 盘</div>
@@ -980,9 +998,10 @@ function tapeFormHtml(draft: Extract<Draft, { kind: 'tape' }>): string {
       </label>
 
       <div class="adm-preview-row">
-        <canvas class="adm-preview wide" data-preview="tape" width="512" height="228"></canvas>
+        <canvas class="adm-preview wide" data-preview="tape" width="528" height="228"></canvas>
         <div class="adm-preview-side">
-          <label class="adm-btn wide">上传封面<input type="file" accept="image/*" data-upload="cover" hidden /></label>
+          <label class="adm-btn wide">上传并裁切封面<input type="file" accept="image/*" data-upload="cover" hidden /></label>
+          <p class="adm-hint">标准尺寸 1056 × 456 px（44:19），上传后可拖拽缩放调整位置，并实时预览磁带视窗镂空区。</p>
           ${d.coverUrl ? '<button type="button" class="adm-btn ghost wide" data-act="clear-cover">去掉封面</button>' : ''}
           <label class="adm-btn wide">上传 MP3<input type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.flac" data-upload="audio" hidden /></label>
           ${d.audioUrl ? `<audio class="adm-audio" controls preload="metadata" src="${esc(d.audioUrl)}"></audio>` : '<p class="adm-hint">还没传音频：没传的话这盘会放内置合成曲。</p>'}
@@ -1647,6 +1666,7 @@ function startDesktopDraft(kind: DesktopFileKind, id: string | null): void {
       name: hit?.name ?? (kind === 'folder' ? '新建文件夹' : '新建文本.txt'),
       kind: hit?.kind ?? kind,
       fileUrl: hit?.fileUrl ?? null,
+      pages: hit?.pages ? [...hit.pages] : undefined,
       fileName: hit?.fileName ?? null,
       fileSize: hit?.fileSize ?? 0,
       textContent: hit?.textContent ?? '',
@@ -1714,33 +1734,82 @@ function groupToDesktopKind(group?: string): DesktopFileKind | null {
   return null;
 }
 
+function isPdfFile(file: File): boolean {
+  return /\.pdf$/i.test(file.name) || file.type === 'application/pdf';
+}
+
+/** 把桌面文件 PDF 逐页渲染为 1280px 宽高清 WebP 并上传（只保留 WebP 省空间） */
+async function convertDesktopPdfToWebpPages(
+  source: File | string,
+  fileName: string,
+  setStatus: (msg: string) => void
+): Promise<{ pages: string[]; totalBytes: number }> {
+  setStatus(`正在解析 ${fileName}…`);
+  const { files, totalPages } = await renderPdfToWebpFiles(source, fileName, {
+    maxPages: 80,
+    width: 1280,
+    fitMode: 'width',
+    quality: 0.85,
+    onProgress: (done, total) => setStatus(`正在将 ${fileName} 转为 WebP（${done}/${total} 页）…`),
+  });
+  if (files.length === 0) throw new Error(`「${fileName}」未能解析出任何页面`);
+
+  const pages: string[] = [];
+  let totalBytes = 0;
+  for (let i = 0; i < files.length; i += 1) {
+    const f = files[i];
+    setStatus(`正在上传 WebP 页图（${i + 1}/${totalPages}）…`);
+    const url = await api.upload('page', f, f.name);
+    pages.push(url);
+    totalBytes += f.size;
+  }
+  return { pages, totalBytes };
+}
+
 async function uploadDesktopFiles(files: File[]): Promise<void> {
   let okCount = 0;
+  const updateBar = (msg: string): void => {
+    state.uploading = msg;
+    const bar = root.querySelector('.adm-uploading');
+    if (bar) bar.textContent = msg;
+    else render();
+  };
   for (const file of files) {
     if (state.desktopFiles.length + okCount >= CATALOG_LIMITS.desktopFiles) {
       showMessage(`桌面文件与文件夹总数最多 ${CATALOG_LIMITS.desktopFiles} 项`, 'error');
       break;
     }
-    state.uploading = `正在上传 ${file.name}…`;
+    state.uploading = `正在处理 ${file.name}…`;
     render();
     try {
-      const res = await api.uploadFile('desktop', file, file.name, (ratio) => {
-        const msg = `正在上传 ${file.name}… ${Math.round(ratio * 100)}%`;
-        state.uploading = msg;
-        const bar = root.querySelector('.adm-uploading');
-        if (bar) bar.textContent = msg;
-      });
-      const kind = groupToDesktopKind(res.group);
-      if (!kind) throw new Error(`「${file.name}」类型不支持`);
-      await api.createDesktopFile({
-        parentId: state.currentFolderId,
-        name: file.name.slice(0, 80),
-        kind,
-        fileUrl: res.url,
-        fileName: file.name,
-        fileSize: res.bytes ?? file.size,
-        published: true,
-      });
+      if (isPdfFile(file)) {
+        const { pages, totalBytes } = await convertDesktopPdfToWebpPages(file, file.name, updateBar);
+        await api.createDesktopFile({
+          parentId: state.currentFolderId,
+          name: file.name.slice(0, 80),
+          kind: 'pdf',
+          fileUrl: null,
+          pages,
+          fileName: file.name,
+          fileSize: totalBytes,
+          published: true,
+        });
+      } else {
+        const res = await api.uploadFile('desktop', file, file.name, (ratio) => {
+          updateBar(`正在上传 ${file.name}… ${Math.round(ratio * 100)}%`);
+        });
+        const kind = groupToDesktopKind(res.group);
+        if (!kind) throw new Error(`「${file.name}」类型不支持`);
+        await api.createDesktopFile({
+          parentId: state.currentFolderId,
+          name: file.name.slice(0, 80),
+          kind,
+          fileUrl: res.url,
+          fileName: file.name,
+          fileSize: res.bytes ?? file.size,
+          published: true,
+        });
+      }
       okCount += 1;
     } catch (err) {
       if (handleAuthError(err)) return;
@@ -1754,25 +1823,79 @@ async function uploadDesktopFiles(files: File[]): Promise<void> {
   }
 }
 
+async function convertExistingDesktopPdf(id: string): Promise<void> {
+  const item = findDesktopNode(id);
+  if (!item || item.kind !== 'pdf' || !item.fileUrl) return;
+  const updateBar = (msg: string): void => {
+    state.uploading = msg;
+    const bar = root.querySelector('.adm-uploading');
+    if (bar) bar.textContent = msg;
+    else render();
+  };
+  state.uploading = `正在转换 ${item.name}…`;
+  render();
+  try {
+    const { pages, totalBytes } = await convertDesktopPdfToWebpPages(
+      item.fileUrl,
+      item.fileName || item.name,
+      updateBar
+    );
+    await api.updateDesktopFile(item.id, {
+      ...item,
+      fileUrl: null,
+      pages,
+      fileSize: totalBytes,
+    });
+    if (state.draft?.kind === 'desktop' && state.draft.id === item.id) {
+      state.draft.data.fileUrl = null;
+      state.draft.data.pages = pages;
+      state.draft.data.fileSize = totalBytes;
+    }
+    showMessage(
+      `「${item.name}」已转为 ${pages.length} 页 WebP（共 ${(totalBytes / 1024).toFixed(0)} KB），原 PDF 已清理`,
+      'ok'
+    );
+  } catch (err) {
+    if (handleAuthError(err)) return;
+    showMessage(errText(err), 'error');
+  }
+  state.uploading = '';
+  await refresh();
+}
+
 async function replaceDesktopDraftFile(file: File): Promise<void> {
   const d = state.draft;
   if (!d || d.kind !== 'desktop') return;
-  state.uploading = `正在上传 ${file.name}…`;
+  const updateBar = (msg: string): void => {
+    state.uploading = msg;
+    const bar = root.querySelector('#adm-editor .adm-uploading');
+    if (bar) bar.textContent = msg;
+    else renderEditor();
+  };
+  state.uploading = `正在处理 ${file.name}…`;
   renderEditor();
   try {
-    const res = await api.uploadFile('desktop', file, file.name, (ratio) => {
-      const msg = `正在上传 ${file.name}… ${Math.round(ratio * 100)}%`;
-      state.uploading = msg;
-      const bar = root.querySelector('#adm-editor .adm-uploading');
-      if (bar) bar.textContent = msg;
-    });
-    const kind = groupToDesktopKind(res.group);
-    if (!kind) throw new Error('不支持的文件类型');
-    if (state.draft !== d) return;
-    d.data.kind = kind;
-    d.data.fileUrl = res.url;
-    d.data.fileName = file.name;
-    d.data.fileSize = res.bytes ?? file.size;
+    if (isPdfFile(file)) {
+      const { pages, totalBytes } = await convertDesktopPdfToWebpPages(file, file.name, updateBar);
+      if (state.draft !== d) return;
+      d.data.kind = 'pdf';
+      d.data.fileUrl = null;
+      d.data.pages = pages;
+      d.data.fileName = file.name;
+      d.data.fileSize = totalBytes;
+    } else {
+      const res = await api.uploadFile('desktop', file, file.name, (ratio) => {
+        updateBar(`正在上传 ${file.name}… ${Math.round(ratio * 100)}%`);
+      });
+      const kind = groupToDesktopKind(res.group);
+      if (!kind) throw new Error('不支持的文件类型');
+      if (state.draft !== d) return;
+      d.data.kind = kind;
+      d.data.fileUrl = res.url;
+      d.data.pages = undefined;
+      d.data.fileName = file.name;
+      d.data.fileSize = res.bytes ?? file.size;
+    }
   } catch (err) {
     if (handleAuthError(err)) return;
     showMessage(errText(err), 'error');
@@ -1871,9 +1994,37 @@ async function reorderDesktopSibling(draggedId: string, targetId: string): Promi
   }
 }
 
-/** 简历 PDF：传完直接生效，不进草稿流程 */
+/** 把简历 PDF 渲染为 A4（1240×1754）高清 WebP 页图并上传 */
+async function buildResumeWebpPages(
+  source: File | string,
+  fileName: string
+): Promise<string[]> {
+  const setMsg = (msg: string): void => {
+    state.uploading = msg;
+    const bar = root.querySelector('.adm-uploading');
+    if (bar) bar.textContent = msg;
+    else render();
+  };
+  const { files, totalPages } = await renderPdfToWebpFiles(source, fileName, {
+    maxPages: 4,
+    width: 1240,
+    height: 1754,
+    fitMode: 'a4',
+    quality: 0.86,
+    onProgress: (done, total) => setMsg(`正在将简历转为 WebP（${done}/${total} 页）…`),
+  });
+  const pages: string[] = [];
+  for (let i = 0; i < files.length; i += 1) {
+    setMsg(`正在上传简历 WebP（${i + 1}/${totalPages} 页）…`);
+    const url = await api.upload('page', files[i], files[i].name);
+    pages.push(url);
+  }
+  return pages;
+}
+
+/** 简历 PDF：上传原 PDF（供下载）同时生成 WebP 预览图（供前台 3D 档案袋秒开） */
 async function uploadResume(file: File): Promise<void> {
-  if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') {
+  if (!isPdfFile(file)) {
     showMessage('简历只支持 PDF 文件', 'error');
     return;
   }
@@ -1882,11 +2033,32 @@ async function uploadResume(file: File): Promise<void> {
   try {
     const url = await api.upload('pdf', file, file.name, (ratio) => {
       state.uploading = `正在上传简历 PDF… ${Math.round(ratio * 100)}%`;
-      render();
+      const bar = root.querySelector('.adm-uploading');
+      if (bar) bar.textContent = state.uploading;
     });
-    const { resume } = await api.saveResume({ pdfUrl: url, fileName: file.name });
+    const pages = await buildResumeWebpPages(file, file.name);
+    const { resume } = await api.saveResume({ pdfUrl: url, fileName: file.name, pages });
     state.resume = resume;
-    showMessage('简历已换成这份 PDF，刷新前台点档案袋就能看到', 'ok');
+    showMessage(`简历已上传并生成 ${pages.length} 页 WebP 极速预览`, 'ok');
+  } catch (err) {
+    if (handleAuthError(err)) return;
+    showMessage(errText(err), 'error');
+  }
+  state.uploading = '';
+  await refresh();
+}
+
+/** 为已上传的现有简历一键生成 WebP 预览页 */
+async function convertExistingResume(): Promise<void> {
+  const cur = state.resume;
+  if (!cur?.pdfUrl) return;
+  state.uploading = '正在读取现有简历 PDF…';
+  render();
+  try {
+    const pages = await buildResumeWebpPages(cur.pdfUrl, cur.fileName);
+    const { resume } = await api.saveResume({ pdfUrl: cur.pdfUrl, fileName: cur.fileName, pages });
+    state.resume = resume;
+    showMessage(`已为当前简历生成 ${pages.length} 页 WebP 极速预览`, 'ok');
   } catch (err) {
     if (handleAuthError(err)) return;
     showMessage(errText(err), 'error');
@@ -2001,12 +2173,45 @@ async function handleFiles(kind: UploadKind, files: FileList): Promise<void> {
       renderEditor();
       const url = await api.upload(kind, blob, blob instanceof File ? blob.name : file.name);
       if (state.draft !== d) return;
-      if (kind === 'cover') d.data.coverUrl = url;
-      else if (kind === 'audio' && d.kind === 'tape') d.data.audioUrl = url;
-      else if (kind === 'page' && d.kind === 'floppy') {
+      if (kind === 'cover') {
+        d.data.coverUrl = url;
+        showMessage('封面已按比例裁切并压缩，保存后生效', 'ok');
+      } else if (kind === 'audio' && d.kind === 'tape') {
+        d.data.audioUrl = url;
+        const meta = await extractAudioMetadata(file);
+        if (state.draft !== d) return;
+        let autoTitled = false;
+        if (!d.data.title.trim() && meta.title) {
+          d.data.title = meta.title.slice(0, 60);
+          autoTitled = true;
+        }
+        state.uploading = '';
+        renderEditor();
+
+        if (meta.coverFile) {
+          const croppedCover = await openImageCropper(meta.coverFile, 'tape');
+          if (state.draft !== d) return;
+          if (croppedCover) {
+            state.uploading = '正在上传提取并裁切的封面…';
+            renderEditor();
+            const coverUrl = await api.upload('cover', croppedCover, croppedCover.name);
+            if (state.draft !== d) return;
+            d.data.coverUrl = coverUrl;
+            showMessage(
+              autoTitled
+                ? '已上传音频，并自动填入标题、提取封面完成裁切，保存后生效'
+                : '已上传音频，并自动提取内嵌封面完成裁切，保存后生效',
+              'ok'
+            );
+          } else if (autoTitled) {
+            showMessage('已上传音频并自动填入歌名（已取消封面裁切），保存后生效', 'ok');
+          }
+        } else if (autoTitled) {
+          showMessage('已上传音频并自动填入歌名，保存后生效', 'ok');
+        }
+      } else if (kind === 'page' && d.kind === 'floppy') {
         d.data.gallery.push({ image: url, title: '', caption: '' });
       }
-      if (kind === 'cover') showMessage('封面已按比例裁切并压缩，保存后生效', 'ok');
     } catch (err) {
       if (handleAuthError(err)) return;
       showMessage(errText(err), 'error');
@@ -2078,6 +2283,8 @@ root.addEventListener('click', (e) => {
     render();
   } else if (act === 'df-edit') {
     startDesktopDraft('folder', id);
+  } else if (act === 'df-convert-pdf') {
+    void convertExistingDesktopPdf(id);
   } else if (act === 'df-delete') {
     void removeDesktopFile(id);
   } else if (act === 'df-toggle') {
@@ -2090,6 +2297,8 @@ root.addEventListener('click', (e) => {
     startEdit(kind, null);
   } else if (act === 'edit' && kind) {
     startEdit(kind, id);
+  } else if (act === 'convert-resume') {
+    void convertExistingResume();
   } else if (act === 'delete-resume') {
     void removeResume();
   } else if (act === 'cancel') {

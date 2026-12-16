@@ -11,12 +11,47 @@ if (!hasWebGL()) {
   window.location.replace(LITE_PAGE_URL);
 }
 
+async function loadResumeImagesAsCanvases(urls: string[]): Promise<HTMLCanvasElement[]> {
+  const results = await Promise.all(
+    urls.map(
+      (url) =>
+        new Promise<HTMLCanvasElement | null>((resolve) => {
+          const img = new Image();
+          img.decoding = 'async';
+          img.onload = () => {
+            const canvas = document.createElement('canvas');
+            canvas.width = img.naturalWidth || 1240;
+            canvas.height = img.naturalHeight || 1754;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return resolve(null);
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            resolve(canvas);
+          };
+          img.onerror = () => resolve(null);
+          img.src = url;
+        })
+    )
+  );
+  return results.filter((c): c is HTMLCanvasElement => c !== null);
+}
+
 async function boot(): Promise<void> {
-  // 后台目录只需先拉一次；PDF 和 pdf.js 等用户真正打开档案袋时再加载，避免阻塞首屏场景。
+  // 后台目录只需先拉一次；简历优先直接贴后台预生成的 WebP 页图（免加载 1.6MB pdf.js）。
   await loadCatalog();
   const resumePdf = getResumePdf();
   const loadResume = resumePdf
-    ? () => import('./config/resumePdf').then((m) => m.loadResumePdf(resumePdf.pdfUrl))
+    ? () => {
+        if (resumePdf.pages && resumePdf.pages.length > 0) {
+          return loadResumeImagesAsCanvases(resumePdf.pages).then((pages) =>
+            pages.length > 0
+              ? pages
+              : import('./config/resumePdf').then((m) => m.loadResumePdf(resumePdf.pdfUrl))
+          );
+        }
+        return import('./config/resumePdf').then((m) => m.loadResumePdf(resumePdf.pdfUrl));
+      }
     : undefined;
 
   const quality = detectQuality();

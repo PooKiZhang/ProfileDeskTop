@@ -2,39 +2,6 @@
   "version": 1,
   "tapes": [
     {
-      "id": "builtin_1",
-      "title": "SUMMER '86",
-      "coverUrl": null,
-      "audioUrl": null,
-      "accentColor": "#e2622b",
-      "published": true,
-      "order": 0,
-      "createdAt": 1796990109766,
-      "updatedAt": 1796990109766
-    },
-    {
-      "id": "builtin_2",
-      "title": "CITY POP",
-      "coverUrl": null,
-      "audioUrl": null,
-      "accentColor": "#d24d88",
-      "published": true,
-      "order": 1,
-      "createdAt": 1796990109767,
-      "updatedAt": 1796990109767
-    },
-    {
-      "id": "builtin_3",
-      "title": "LO-FI",
-      "coverUrl": null,
-      "audioUrl": null,
-      "accentColor": "#2c8a7e",
-      "published": true,
-      "order": 2,
-      "createdAt": 1796990109768,
-      "updatedAt": 1796990109768
-    },
-    {
       "id": "builtin_4",
       "title": "SYNTH",
       "coverUrl": null,
@@ -43,7 +10,7 @@
       "published": true,
       "order": 3,
       "createdAt": 1796990109769,
-      "updatedAt": 1796990109769
+      "updatedAt": 1797414839305
     },
     {
       "id": "builtin_5",
@@ -54,7 +21,7 @@
       "published": true,
       "order": 4,
       "createdAt": 1796990109770,
-      "updatedAt": 1796990109770
+      "updatedAt": 1797414837888
     },
     {
       "id": "tape_759f4cd153",
@@ -65,7 +32,29 @@
       "published": true,
       "order": 5,
       "createdAt": 1796876914515,
-      "updatedAt": 1796876914515
+      "updatedAt": 1797414836836
+    },
+    {
+      "id": "tape_979055c1b7",
+      "title": "干净的房间",
+      "coverUrl": null,
+      "audioUrl": "/uploads/audio/mxpy16j4-a6f2f9ab.mp3",
+      "accentColor": "#e2622b",
+      "published": true,
+      "order": 3,
+      "createdAt": 1797414258344,
+      "updatedAt": 1797414838621
+    },
+    {
+      "id": "tape_c43c8f11fc",
+      "title": "深夜虫鸣",
+      "coverUrl": "/uploads/cover/mxpybu87-f30489ca.webp",
+      "audioUrl": "/uploads/audio/mxpybp8g-7f89f21c.mp3",
+      "accentColor": "#e2622b",
+      "published": true,
+      "order": 4,
+      "createdAt": 1797414742770,
+      "updatedAt": 1797414835947
     }
   ],
   "floppies": [
@@ -144,7 +133,7 @@
       "published": true,
       "order": 0,
       "createdAt": 1796904759115,
-      "updatedAt": 1797231395659
+      "updatedAt": 1797414153615
     }
   ],
   "ambientTracks": [
@@ -157,27 +146,28 @@
       "order": 0,
       "createdAt": 1797171976572,
       "updatedAt": 1797171976572
+    },
+    {
+      "id": "ambient_ae2be02820",
+      "title": "時鐘的聲音 - 闹钟",
+      "audioUrl": "/uploads/audio/mxpymbq5-9a0a2b34.mp3",
+      "volume": 0.25,
+      "enabled": true,
+      "order": 1,
+      "createdAt": 1797415230198,
+      "updatedAt": 1797415233729
     }
   ],
+  "photoWall": [],
   "resume": {
     "pdfUrl": "/uploads/pdf/mxlviqt4-2e78e16d.pdf",
-    "fileName": "张海鹏-AI产品经理.pdf"
+    "fileName": "张海鹏-AI产品经理.pdf",
+    "pages": [
+      "/uploads/page/mxpzfest-64529df9.webp",
+      "/uploads/page/mxpzfet1-0e4823a2.webp"
+    ]
   },
   "desktopFiles": [
-    {
-      "id": "df_02afdafdab",
-      "parentId": null,
-      "name": "牛客主站：提升注册信息完善率.pdf",
-      "kind": "pdf",
-      "fileUrl": "/uploads/desktop/mxlgxopq-b07d7bdd.pdf",
-      "fileName": "牛客主站：提升注册信息完善率.pdf",
-      "fileSize": 37015294,
-      "textContent": "",
-      "published": true,
-      "order": 1,
-      "createdAt": 1797143662468,
-      "updatedAt": 1797143662468
-    },
     {
       "id": "df_fd662e6d96",
       "parentId": null,
@@ -191,20 +181,6 @@
       "order": 3,
       "createdAt": 1797143691444,
       "updatedAt": 1797143691444
-    },
-    {
-      "id": "df_376359145b",
-      "parentId": null,
-      "name": "微微招聘：招聘管理改版APP端.pdf",
-      "kind": "pdf",
-      "fileUrl": "/uploads/desktop/mxlgyodp-867219ea.pdf",
-      "fileName": "微微招聘：招聘管理改版APP端.pdf",
-      "fileSize": 1229258,
-      "textContent": "",
-      "published": true,
-      "order": 0,
-      "createdAt": 1797143708681,
-      "updatedAt": 1797143708681
     },
     {
       "id": "df_a34f49fccf",
@@ -334,25 +310,25 @@
     }
   ],
   "profile": {
-    "name": "张海鹏",
-    "role": "AI 产品经理",
-    "status": "正在寻找 AI产品经理 · 北京",
+    "name": "毛豆",
+    "role": "铲屎官",
+    "status": "深陷VibeCoding无法自拔",
     "city": "北京",
-    "intro": "8 年+ 产品与体验设计经验，完整走过 UI → 交互 → 产品：既有视觉与规范意识，也有交互方法论沉淀，近 4 年以产品视角对业务结果负责，能独立闭环「需求洞察 → 方案设计 → 落地验证 → 数据迭代」。",
-    "avatarUrl": "/uploads/cover/mxlw3mcv-7ea9c408.webp",
+    "intro": "你好，我是毛豆，一名全职居家陪伴官兼书桌监督员。我的性格特别温和，从来不记仇——就算刚剪完指甲委屈得哼哼唧唧，两分钟后照样踩着小碎步回来蹭你的手心。我胆子其实很小，门外一点风吹草动都会让我瞬间躲进被窝，但只要你在身边，我就是全世界最粘人的小跟屁虫。日常最擅长贴贴充电、发出治愈呼噜声，以及安静守在电脑旁陪你度过每一个夜晚。",
+    "avatarUrl": "/uploads/cover/mxpyb1dm-d2fecaa2.webp",
     "email": "2814039185@qq.com",
     "wechat": "",
     "phone": "15236290644",
     "links": [],
     "skills": [
-      "AI 产品设计",
-      "交互架构",
-      "B端 SaaS",
-      "无限画布",
-      "0→1 落地",
-      "数据度量",
-      "设计规范",
-      "Figma"
+      "温和不记仇",
+      "超级粘人精",
+      "胆小谨慎派",
+      "书桌监工",
+      "呼噜白噪音",
+      "贴贴充电器",
+      "被窝常驻选手",
+      "纸箱质检员"
     ],
     "jobs": [
       {

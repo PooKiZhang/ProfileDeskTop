@@ -1,3 +1,5 @@
+import { TAPE_LABEL_H, TAPE_LABEL_W } from '../config/tapeArt';
+
 export type ImageCropKind = 'avatar' | 'floppy' | 'tape';
 
 interface CropPreset {
@@ -22,11 +24,33 @@ const PRESETS: Record<ImageCropKind, CropPreset> = {
   },
   tape: {
     title: '裁切磁带封面',
-    width: 1024,
-    height: 456,
-    hint: '固定磁带标签比例 128:57，输出 1024 × 456 WebP',
+    width: TAPE_LABEL_W,
+    height: TAPE_LABEL_H,
+    hint: `固定磁带贴纸比例 44:19（88×38mm），输出 ${TAPE_LABEL_W} × ${TAPE_LABEL_H} WebP（虚线阴影为视窗镂空区）`,
   },
 };
+
+/** 磁带贴纸镂空参考线：严格对应 3D 标签 45° 斜切顶角 + 中央视窗/双轴孔镂空 */
+function tapeCutoutGuideSvg(): string {
+  return `
+    <svg class="adm-crop-tape-guide" viewBox="0 0 1056 456" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <mask id="adm-tape-outer-mask">
+          <rect width="1056" height="456" fill="white" />
+          <polygon points="50.4,0 1005.6,0 1056,50.4 1056,456 0,456 0,50.4" fill="black" />
+        </mask>
+      </defs>
+      <!-- 顶角 45° 斜切裁掉区 -->
+      <rect width="1056" height="456" fill="rgba(10,12,16,0.72)" mask="url(#adm-tape-outer-mask)" />
+      <polygon points="50.4,1 1005.6,1 1055,50.4 1055,455 1,455 1,50.4" fill="none" stroke="rgba(255,255,255,0.6)" stroke-width="2" />
+      <!-- 中央视窗 + 双轴孔镂空区 -->
+      <rect x="180" y="165.6" width="696" height="196.8" rx="98.4" ry="98.4" fill="rgba(10,12,16,0.68)" stroke="rgba(255,255,255,0.78)" stroke-width="2.5" stroke-dasharray="10 6" />
+      <circle cx="273.6" cy="264" r="84" fill="none" stroke="rgba(255,255,255,0.45)" stroke-width="2" stroke-dasharray="6 5" />
+      <circle cx="782.4" cy="264" r="84" fill="none" stroke="rgba(255,255,255,0.45)" stroke-width="2" stroke-dasharray="6 5" />
+      <text x="528" y="270" text-anchor="middle" fill="rgba(255,255,255,0.82)" font-size="22" font-weight="600" font-family="sans-serif">磁带视窗与卷带轮镂空区（重要画面请避开）</text>
+    </svg>
+  `;
+}
 
 function readImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -69,6 +93,7 @@ export async function openImageCropper(file: File, kind: ImageCropKind): Promise
         <div class="adm-crop-stage" style="aspect-ratio:${preset.width}/${preset.height};width:min(100%, calc(54vh * ${preset.width / preset.height}))">
           <canvas width="${preset.width}" height="${preset.height}" aria-label="图片裁切预览"></canvas>
           <div class="adm-crop-grid" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+          ${kind === 'tape' ? tapeCutoutGuideSvg() : ''}
         </div>
         <div class="adm-crop-controls">
           <button type="button" class="adm-crop-zoom" data-crop-zoom="-1" aria-label="缩小">−</button>

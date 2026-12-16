@@ -131,10 +131,12 @@ export interface ResumeData {
 }
 
 export interface RemoteResume {
-  /** 上传的 PDF（/uploads/pdf/…） */
+  /** 上传的 PDF（/uploads/pdf/…），保留供「下载简历」使用 */
   pdfUrl: string;
   /** 上传时的文件名，后台列表和提示里显示 */
   fileName: string;
+  /** 后台预先转好的 A4 WebP 预览图（/uploads/page/…），前台 3D 档案袋直接贴图 */
+  pages?: string[];
 }
 
 export type DesktopFileKind = 'folder' | 'image' | 'pdf' | 'audio' | 'video' | 'text';
@@ -146,8 +148,10 @@ export interface DesktopNode {
   parentId: string | null;
   name: string;
   kind: DesktopFileKind;
-  /** 上传文件站内地址（/uploads/desktop/…）；文件夹与文本文件为 null */
+  /** 上传文件站内地址（/uploads/desktop/…）；文件夹、文本文件及已转 WebP 的 PDF 为 null */
   fileUrl: string | null;
+  /** PDF 逐页转换后的 WebP 图片列表（/uploads/page/…），只留 WebP 省空间 */
+  pages?: string[];
   /** 原始文件名 */
   fileName: string | null;
   /** 文件大小（字节） */
