@@ -1,0 +1,331 @@
+/* 网页版 Braun 计算器：简版页与手机端共用。纯 CSS 画的机身，不依赖 3D。 */
+
+.calc-layer {
+  --w: 320px;
+  position: relative;
+  display: block;
+}
+
+/* 简版页里躺在段落中间的样子：略微歪着，像随手搁在桌角 */
+.calc-layer[data-mode='rest'] {
+  display: flex;
+  justify-content: center;
+  padding: 26px 0 10px;
+}
+
+.calc-layer[data-mode='rest'] .calc-scrim {
+  display: none;
+}
+
+.calc-layer[data-mode='rest'] .calc-shell {
+  cursor: pointer;
+}
+
+.calc-layer[data-mode='rest'] .calc-shell:hover {
+  filter: brightness(1.02);
+  transform: rotate(-1.4deg) scale(1.005);
+}
+
+.calc-layer[data-mode='hidden'] {
+  display: none;
+}
+
+.calc-layer[data-mode='float'] {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: block;
+}
+
+.calc-scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(14, 12, 10, 0.42);
+  backdrop-filter: blur(9px) saturate(0.85);
+  -webkit-backdrop-filter: blur(9px) saturate(0.85);
+  opacity: 0;
+  transition: opacity 0.42s ease;
+}
+
+.calc-layer.is-open .calc-scrim {
+  opacity: 1;
+}
+
+.calc-shell {
+  position: relative;
+  width: var(--w);
+  box-sizing: border-box;
+  padding: 0.62em 0.62em 0.34em;
+  border-radius: 1.1em;
+  background: linear-gradient(168deg, #f1eee6 0%, #e4e1d8 46%, #d8d3c6 100%);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.85) inset,
+    0 -0.5em 1em rgba(120, 108, 88, 0.16) inset,
+    0 0.5em 0.9em rgba(60, 48, 32, 0.18),
+    0 1.6em 2.6em rgba(50, 40, 28, 0.22);
+  font-size: calc(var(--w) / 21);
+  transition:
+    transform 0.66s cubic-bezier(0.24, 0.86, 0.26, 1),
+    box-shadow 0.4s ease,
+    filter 0.25s ease;
+  transform-origin: top left;
+  will-change: transform;
+}
+
+.calc-layer[data-mode='rest'] .calc-shell {
+  transform: rotate(-2.6deg);
+  transition:
+    transform 0.32s ease,
+    filter 0.25s ease;
+}
+
+.calc-layer[data-mode='float'] .calc-shell {
+  position: absolute;
+  left: 0;
+  top: 0;
+  cursor: default;
+}
+
+/* —— 顶部小件：绿/红按键 + 滑槽 —— */
+.calc-head {
+  display: flex;
+  align-items: center;
+  gap: 0.34em;
+  padding: 0.1em 0.24em 0.5em;
+}
+
+.calc-dot {
+  width: 0.62em;
+  height: 0.62em;
+  border-radius: 50%;
+  box-shadow:
+    0 0.08em 0.16em rgba(40, 32, 22, 0.28),
+    0 0.02em 0 rgba(255, 255, 255, 0.6) inset;
+}
+
+.calc-dot--green {
+  background: linear-gradient(160deg, #3fa06d, #2f8a5c);
+}
+
+.calc-dot--red {
+  background: linear-gradient(160deg, #d4503f, #c0392b);
+}
+
+.calc-slider {
+  margin-left: auto;
+  width: 2.1em;
+  height: 0.52em;
+  border-radius: 0.1em;
+  background: #b6b1a3;
+  box-shadow: 0 0.06em 0.12em rgba(40, 32, 22, 0.25) inset;
+  position: relative;
+}
+
+.calc-slider::after {
+  content: '';
+  position: absolute;
+  top: -0.06em;
+  left: 0.3em;
+  width: 0.62em;
+  height: 0.64em;
+  border-radius: 0.08em;
+  background: linear-gradient(160deg, #efeadc, #d6d1c3);
+  box-shadow: 0 0.06em 0.1em rgba(40, 32, 22, 0.3);
+}
+
+/* —— LCD —— */
+.calc-lcd {
+  position: relative;
+  margin: 0 0.16em 0.5em;
+  padding: 0.34em 0.5em 0.3em;
+  min-height: 2.7em;
+  border-radius: 0.34em;
+  background: linear-gradient(180deg, #a3af9b 0%, #9aa693 52%, #8d9985 100%);
+  box-shadow:
+    0 0.1em 0.2em rgba(60, 52, 38, 0.35) inset,
+    0 0.06em 0 rgba(255, 255, 255, 0.55);
+  color: #17200f;
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  display: flex;
+  align-items: center;
+  gap: 0.3em;
+}
+
+.calc-lcd-mem {
+  font-size: 0.52em;
+  font-weight: 700;
+  opacity: 0;
+  align-self: flex-start;
+  margin-top: 0.1em;
+}
+
+.calc-lcd-mem.is-on {
+  opacity: 0.85;
+}
+
+.calc-lcd-op {
+  font-size: 0.62em;
+  font-weight: 700;
+  opacity: 0;
+  align-self: flex-end;
+}
+
+.calc-lcd-op.is-on {
+  opacity: 0.8;
+}
+
+.calc-lcd-value {
+  margin-left: auto;
+  font-size: 1.46em;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.calc-lcd-value.is-long {
+  font-size: 1.12em;
+}
+
+.calc-lcd-value.is-very-long {
+  font-size: 0.86em;
+}
+
+.calc-brand {
+  margin: -0.1em 0.3em 0.42em;
+  font-size: 0.42em;
+  letter-spacing: 0.22em;
+  font-weight: 700;
+  color: #7b7568;
+}
+
+/* —— 键位 —— */
+.calc-keys {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 0.3em;
+  padding: 0 0.16em;
+}
+
+.calc-key {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  font-family: inherit;
+  font-size: 0.56em;
+  font-weight: 600;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition:
+    transform 0.09s ease,
+    box-shadow 0.12s ease,
+    filter 0.12s ease;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.calc-key--light {
+  background: linear-gradient(168deg, #fbfaf5, #ecebe3);
+  color: #35322c;
+  box-shadow:
+    0 0.1em 0.16em rgba(60, 50, 34, 0.22),
+    0 0.02em 0 rgba(255, 255, 255, 0.9) inset;
+}
+
+.calc-key--dark {
+  background: linear-gradient(168deg, #4a4944, #34332f);
+  color: #f4f2ea;
+  box-shadow:
+    0 0.1em 0.16em rgba(30, 24, 16, 0.35),
+    0 0.02em 0 rgba(255, 255, 255, 0.16) inset;
+}
+
+.calc-key--yellow {
+  background: linear-gradient(168deg, #f0c445, #dfa81f);
+  color: #3a2c05;
+  box-shadow:
+    0 0.1em 0.16em rgba(90, 64, 8, 0.32),
+    0 0.02em 0 rgba(255, 255, 255, 0.5) inset;
+}
+
+.calc-key:hover {
+  filter: brightness(1.06);
+}
+
+.calc-key:active,
+.calc-key.is-down {
+  transform: translateY(0.09em) scale(0.965);
+  box-shadow: 0 0.02em 0.06em rgba(60, 50, 34, 0.25);
+}
+
+.calc-key:focus-visible {
+  outline: 2px solid #c96f2d;
+  outline-offset: 2px;
+}
+
+.calc-tip {
+  margin: 0.62em 0 0.5em;
+  font-size: 0.44em;
+  line-height: 1.5;
+  letter-spacing: 0.06em;
+  text-align: center;
+  color: #8b8477;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+
+.calc-layer[data-mode='float'] .calc-tip {
+  opacity: 1;
+}
+
+.calc-hint {
+  margin: 0.85em 0 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--ink-soft, #6b5b48);
+  letter-spacing: 0.04em;
+}
+
+/* —— 手机端主页面上的悬浮入口 —— */
+.calc-fab {
+  position: fixed;
+  right: 16px;
+  bottom: 96px;
+  z-index: 40;
+  display: none;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(20, 17, 13, 0.62);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #f4efe4;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+@media (max-width: 900px) {
+  .calc-fab {
+    display: inline-flex;
+  }
+}
+
+@media (max-width: 420px) {
+  .calc-layer {
+    --w: 272px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .calc-shell,
+  .calc-scrim {
+    transition-duration: 0.01s !important;
+  }
+}

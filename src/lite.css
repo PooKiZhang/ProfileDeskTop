@@ -1,0 +1,329 @@
+/* 简版页面：纯 HTML 阅读版，无任何 3D 依赖。配色沿用书桌场景的暖色调。 */
+
+:root {
+  --paper: #f6efe4;
+  --paper-deep: #efe4d3;
+  --ink: #2b2118;
+  --ink-soft: #6b5b48;
+  --line: rgba(43, 33, 24, 0.14);
+  --accent: #c96f2d;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+  line-height: 1.75;
+  font-size: 16px;
+}
+
+.lite-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--line);
+}
+
+.back-link {
+  color: var(--ink);
+  text-decoration: none;
+  font-size: 14px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  transition: background 0.2s ease;
+}
+
+.back-link:hover {
+  background: var(--paper-deep);
+}
+
+.page-mark {
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  color: var(--ink-soft);
+}
+
+.lite-main {
+  max-width: 680px;
+  margin: 0 auto;
+  padding: 36px 22px 64px;
+}
+
+.hero {
+  padding-bottom: 28px;
+  border-bottom: 1px solid var(--line);
+}
+
+.eyebrow {
+  margin: 0 0 10px;
+  font-size: 12px;
+  letter-spacing: 0.16em;
+  color: var(--ink-soft);
+  text-transform: uppercase;
+}
+
+.hero-name {
+  margin: 0;
+  font-size: 30px;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+.hero-role {
+  margin: 8px 0 0;
+  color: var(--ink-soft);
+  font-size: 15px;
+}
+
+.hero-intro {
+  margin: 16px 0 0;
+  font-size: 16px;
+}
+
+.hero-contact {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin-top: 20px;
+  font-size: 14px;
+}
+
+.contact-link {
+  color: var(--ink);
+  text-decoration: none;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 2px;
+}
+
+.contact-link:hover {
+  border-color: var(--ink);
+}
+
+.contact-empty {
+  color: var(--ink-soft);
+  opacity: 0.7;
+}
+
+.block {
+  padding-top: 36px;
+}
+
+.block-title {
+  margin: 0 0 20px;
+  font-size: 13px;
+  letter-spacing: 0.18em;
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+
+.project-list {
+  display: flex;
+  flex-direction: column;
+  gap: 34px;
+}
+
+.project {
+  padding-top: 22px;
+  border-top: 1px solid var(--line);
+}
+
+.project:first-child {
+  border-top: none;
+  padding-top: 0;
+}
+
+.project-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 16px;
+}
+
+.project-title {
+  margin: 0;
+  font-size: 19px;
+  line-height: 1.4;
+}
+
+.project-title::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: middle;
+}
+
+.project-meta {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+.project-summary {
+  margin: 10px 0 0;
+  color: var(--ink-soft);
+  font-size: 15px;
+}
+
+.project-pending {
+  margin: 14px 0 0;
+  font-size: 13px;
+  color: var(--ink-soft);
+  opacity: 0.7;
+}
+
+.project-link {
+  display: inline-block;
+  margin: 14px 0 0;
+  font-size: 14px;
+  color: var(--accent, inherit);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.project-cover {
+  margin: 16px 0 0;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: #fff;
+}
+
+.project-cover img {
+  display: block;
+  width: 100%;
+  height: auto;
+  /* 作品长图首位往往是 A4 封面，限高避免一屏被一张图占满 */
+  max-height: 440px;
+  object-fit: cover;
+  object-position: top center;
+}
+
+.project-pages {
+  margin-top: 14px;
+  font-size: 14px;
+}
+
+.project-pages summary {
+  cursor: pointer;
+  color: var(--ink-soft);
+  padding: 6px 0;
+}
+
+.project-pages summary:hover {
+  color: var(--ink);
+}
+
+.page-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.page-item {
+  position: relative;
+  display: block;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+  background: #fff;
+}
+
+.page-item img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.page-index {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  padding: 0 5px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.55);
+  border-radius: 3px;
+}
+
+.block-note {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 15px;
+}
+
+.resume-link {
+  display: inline-block;
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--paper);
+  text-decoration: none;
+  font-size: 14px;
+}
+
+.lite-footer {
+  max-width: 680px;
+  margin: 0 auto;
+  padding: 0 22px 48px;
+  color: var(--ink-soft);
+  font-size: 13px;
+}
+
+@media (max-width: 420px) {
+  .hero-name {
+    font-size: 25px;
+  }
+
+  .lite-main {
+    padding: 28px 18px 52px;
+  }
+
+  .page-strip {
+    grid-template-columns: repeat(auto-fill, minmax(78px, 1fr));
+    gap: 8px;
+  }
+}
+/* hero 里的计算器彩蛋入口 */
+.calc-entry {
+  margin-top: 18px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition:
+    background 0.2s ease,
+    border-color 0.2s ease;
+}
+
+.calc-entry:hover {
+  background: var(--paper-deep);
+  border-color: var(--ink);
+}
+
+.calc-hint {
+  text-wrap: balance;
+}

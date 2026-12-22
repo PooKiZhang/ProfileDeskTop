@@ -1,0 +1,188 @@
+{
+  "version": 1,
+  "tapes": [
+    {
+      "id": "tape_45efe8874d",
+      "title": "干净的房间",
+      "coverUrl": "/uploads/cover/mxqyrxid-300b26bc.webp",
+      "audioUrl": "/uploads/audio/mxqyrtru-0d3975e2.mp3",
+      "accentColor": "#e2622b",
+      "published": true,
+      "order": 0,
+      "createdAt": 1797475959693,
+      "updatedAt": 1797475959693
+    }
+  ],
+  "floppies": [],
+  "ambientTracks": [
+    {
+      "id": "ambient_446fccb52b",
+      "title": "時鐘的聲音 - 闹钟",
+      "audioUrl": "/uploads/audio/mxqys4j4-0d66453a.mp3",
+      "volume": 0.31,
+      "enabled": true,
+      "order": 0,
+      "createdAt": 1797475966965,
+      "updatedAt": 1797476005064
+    },
+    {
+      "id": "ambient_0a2871b0bd",
+      "title": "DLJ,J'san - The Place",
+      "audioUrl": "/uploads/audio/mxqysugv-92e2d9c2.mp3",
+      "volume": 0.29,
+      "enabled": true,
+      "order": 1,
+      "createdAt": 1797476000580,
+      "updatedAt": 1797476005068
+    }
+  ],
+  "photoWall": [
+    {
+      "id": "photo_87ef70b836",
+      "imageUrl": "/uploads/page/mxqyt8ba-3acc7482.jpg",
+      "caption": "",
+      "order": 0,
+      "createdAt": 1797476018524,
+      "updatedAt": 1797476018524
+    },
+    {
+      "id": "photo_993d9ab04b",
+      "imageUrl": "/uploads/page/mxqytbk8-bb82a519.jpg",
+      "caption": "",
+      "order": 1,
+      "createdAt": 1797476022732,
+      "updatedAt": 1797476022732
+    },
+    {
+      "id": "photo_cacb28e773",
+      "imageUrl": "/uploads/page/mxqytgeq-6d7e5f12.jpg",
+      "caption": "",
+      "order": 2,
+      "createdAt": 1797476029012,
+      "updatedAt": 1797476029012
+    },
+    {
+      "id": "photo_fc42bbbdbf",
+      "imageUrl": "/uploads/page/mxqytjz5-df9ff4f9.jpg",
+      "caption": "",
+      "order": 3,
+      "createdAt": 1797476033642,
+      "updatedAt": 1797476033642
+    }
+  ],
+  "resume": null,
+  "desktopFiles": [
+    {
+      "id": "df_23e2b5686d",
+      "parentId": null,
+      "name": "吾之咪萌萌乎_1_多多又胖了_来自小红书网页版.jpg",
+      "kind": "image",
+      "fileUrl": "/uploads/desktop/mxqyqgxq-6a768d42.jpg",
+      "fileName": "吾之咪萌萌乎_1_多多又胖了_来自小红书网页版.jpg",
+      "fileSize": 247283,
+      "textContent": "",
+      "published": true,
+      "order": 0,
+      "createdAt": 1797475889732,
+      "updatedAt": 1797475889732
+    },
+    {
+      "id": "df_95292e69f0",
+      "parentId": null,
+      "name": "吾之咪萌萌乎_4_多多又胖了_来自小红书网页版.jpg",
+      "kind": "image",
+      "fileUrl": "/uploads/desktop/mxqyqgy2-1250ef23.jpg",
+      "fileName": "吾之咪萌萌乎_4_多多又胖了_来自小红书网页版.jpg",
+      "fileSize": 272736,
+      "textContent": "",
+      "published": true,
+      "order": 1,
+      "createdAt": 1797475889742,
+      "updatedAt": 1797475889742
+    },
+    {
+      "id": "df_8eb02e5dae",
+      "parentId": null,
+      "name": "吾之咪萌萌乎_5_多多又胖了_来自小红书网页版.jpg",
+      "kind": "image",
+      "fileUrl": "/uploads/desktop/mxqyqgya-f66e7d8c.jpg",
+      "fileName": "吾之咪萌萌乎_5_多多又胖了_来自小红书网页版.jpg",
+      "fileSize": 186453,
+      "textContent": "",
+      "published": true,
+      "order": 2,
+      "createdAt": 1797475889749,
+      "updatedAt": 1797475889749
+    },
+    {
+      "id": "df_319f6d8afe",
+      "parentId": null,
+      "name": "吾之咪萌萌乎_6_多多又胖了_来自小红书网页版.jpg",
+      "kind": "image",
+      "fileUrl": "/uploads/desktop/mxqyqgyh-c67690a6.jpg",
+      "fileName": "吾之咪萌萌乎_6_多多又胖了_来自小红书网页版.jpg",
+      "fileSize": 229116,
+      "textContent": "",
+      "published": true,
+      "order": 3,
+      "createdAt": 1797475889756,
+      "updatedAt": 1797475889756
+    },
+    {
+      "id": "df_37302e4378",
+      "parentId": null,
+      "name": "吾之咪萌萌乎_7_多多又胖了_来自小红书网页版.jpg",
+      "kind": "image",
+      "fileUrl": "/uploads/desktop/mxqyqgyn-bdf89ba2.jpg",
+      "fileName": "吾之咪萌萌乎_7_多多又胖了_来自小红书网页版.jpg",
+      "fileSize": 306666,
+      "textContent": "",
+      "published": true,
+      "order": 4,
+      "createdAt": 1797475889762,
+      "updatedAt": 1797475889762
+    },
+    {
+      "id": "df_8d3d56db65",
+      "parentId": null,
+      "name": "一组猫猫头壁纸_1_一颗猫头椰_来自小红书网页版.jpg",
+      "kind": "image",
+      "fileUrl": "/uploads/desktop/mxqyqgyt-b6331eec.jpg",
+      "fileName": "一组猫猫头壁纸_1_一颗猫头椰_来自小红书网页版.jpg",
+      "fileSize": 291305,
+      "textContent": "",
+      "published": true,
+      "order": 5,
+      "createdAt": 1797475889767,
+      "updatedAt": 1797475889767
+    },
+    {
+      "id": "df_1e410f8b7e",
+      "parentId": null,
+      "name": "一组猫猫头壁纸_3_一颗猫头椰_来自小红书网页版.jpg",
+      "kind": "image",
+      "fileUrl": "/uploads/desktop/mxqyqgyz-8bd11f29.jpg",
+      "fileName": "一组猫猫头壁纸_3_一颗猫头椰_来自小红书网页版.jpg",
+      "fileSize": 393243,
+      "textContent": "",
+      "published": true,
+      "order": 6,
+      "createdAt": 1797475889774,
+      "updatedAt": 1797475889774
+    }
+  ],
+  "profile": {
+    "name": "你的昵称",
+    "role": "你的职位",
+    "status": "你的状态",
+    "city": "所在城市",
+    "intro": "写一下关于你的介绍",
+    "avatarUrl": "/uploads/cover/mxqytr4r-6badfcb7.webp",
+    "email": "",
+    "wechat": "",
+    "phone": "",
+    "links": [],
+    "skills": [],
+    "jobs": []
+  }
+}

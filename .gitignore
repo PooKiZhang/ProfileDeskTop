@@ -1,0 +1,24 @@
+# 依赖与构建产物（可用 bun install / bun run build 复现）
+node_modules/
+dist/
+
+# Blender 自动备份文件
+*.blend1
+*.blend2
+
+# Python 缓存
+__pycache__/
+*.pyc
+
+# 系统与编辑器
+.DS_Store
+*.swp
+.vscode/
+.idea/
+
+# 本地临时文件
+*.log
+# 后台管理员密码与会话（不提交敏感凭据，其余 catalog.json 与上传素材随库同步）
+data/admin-password.txt
+data/auth.json
+data/*.tmp

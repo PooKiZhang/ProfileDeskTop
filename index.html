@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>书桌·个人网站</title>
+    <meta
+      name="description"
+      content="一个可以走进去的 3D 书桌：窗边一台复古电脑，插上软盘就能看作品。也可以在简版页面里直接阅读文字与项目。"
+    />
+    <meta name="theme-color" content="#0b1220" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="书桌·个人网站" />
+    <meta
+      property="og:description"
+      content="窗边一台复古电脑，插上软盘看作品。"
+    />
+    <meta property="og:image" content="/og/desk-cover.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="/og/desk-cover.jpg" />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="scene-canvas" aria-label="三楼窗前的书桌 3D 互动场景"></canvas>
+
+      <!-- 首屏载入遮罩：书桌静帧底图 + 麦金塔屏幕内复古蓝屏进度条 + 声音开关 + 闪烁点击进入 -->
+      <div id="loading-overlay" class="loading-overlay" role="dialog" aria-modal="true" aria-label="载入三楼窗前的书桌">
+        <div class="loading-stage">
+          <img class="loading-bg-img" src="/images/desk-loading-bg.jpg" alt="" />
+          <div class="loading-crt" id="loading-crt">
+            <div class="loading-crt-scanlines" aria-hidden="true"></div>
+            <div class="loading-crt-inner">
+              <div class="loading-crt-top">
+                <span class="loading-crt-mode" id="loading-mode">▶▶ LOADING</span>
+                <span class="loading-crt-ch">CH 00</span>
+              </div>
+              <div class="loading-crt-mid">
+                <div class="loading-crt-enter" id="loading-enter-prompt" hidden>点击进入桌面</div>
+                <div class="loading-crt-progress">
+                  <div class="loading-crt-blocks" aria-hidden="true">
+                    <div class="loading-crt-blocks-fill" id="loading-bar"></div>
+                  </div>
+                  <span class="loading-crt-pct" id="loading-pct">0%</span>
+                </div>
+                <p class="loading-crt-status" id="loading-status">正在布置书桌与夜色光线…</p>
+              </div>
+              <div class="loading-crt-sound" id="loading-sound-box" hidden>
+                <span class="loading-sound-label">SOUND</span>
+                <div class="loading-sound-opts" role="radiogroup" aria-label="进入后声音开关">
+                  <button type="button" class="loading-sound-opt is-active" data-load-sound="on" role="radio" aria-checked="true">ON</button>
+                  <button type="button" class="loading-sound-opt" data-load-sound="off" role="radio" aria-checked="false">OFF</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 顶部极简常驻直达入口 -->
+      <header class="top-nav" aria-label="快速入口">
+        <div class="brand-mark">三楼窗前的书桌</div>
+        <nav class="quick-links">
+          <button type="button" class="nav-pill" data-action="projects">作品</button>
+          <button type="button" class="nav-pill" data-action="resume">简历</button>
+          <button type="button" class="nav-pill" data-action="contact">联系</button>
+          <a class="nav-pill" href="/lite.html" title="无需 3D，直接阅读文字与项目">简版</a>
+        </nav>
+      </header>
+
+      <!-- 悬浮物件提示气泡 -->
+      <div id="hover-tooltip" class="hover-tooltip" hidden></div>
+
+      <!-- 展开阅读全宽网页面板（从 3D 显示器内点「展开全屏」或直达链接打开） -->
+      <div id="expanded-reader-modal" class="modal-backdrop" role="dialog" aria-modal="true" hidden>
+        <div class="expanded-sheet">
+          <header class="expanded-header">
+            <div>
+              <h2 id="expanded-title">项目标题</h2>
+              <p id="expanded-meta" class="expanded-meta"></p>
+            </div>
+            <div class="expanded-header-actions">
+              <button type="button" id="expanded-copy-link-btn" class="btn-secondary">复制分享链接</button>
+              <button type="button" id="expanded-close-btn" class="btn-primary">关闭 Esc</button>
+            </div>
+          </header>
+          <div id="expanded-body" class="expanded-body"></div>
+        </div>
+      </div>
+
+      <!-- 顶部「作品」文字直达列表抽屉 -->
+      <div id="projects-list-drawer" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="作品列表" hidden>
+        <div class="projects-drawer-card">
+          <header class="drawer-header">
+            <div>
+              <h2>软盘列表</h2>
+              <p>挑一张软盘插进电脑查看，或直接展开网页版阅读</p>
+            </div>
+            <button type="button" id="projects-list-close" class="btn-secondary">关闭 Esc</button>
+          </header>
+          <div id="projects-list-container" class="projects-list-container"></div>
+        </div>
+      </div>
+
+      <!-- 图片高清放大灯箱 -->
+      <div id="image-lightbox" class="lightbox-backdrop" role="dialog" aria-modal="true" hidden>
+        <button type="button" id="lightbox-close" class="lightbox-close">关闭 Esc</button>
+        <div class="lightbox-scroll">
+          <img id="lightbox-img" alt="放大图片" />
+          <p id="lightbox-caption" class="lightbox-caption"></p>
+        </div>
+      </div>
+
+      <!-- 底部操作提示与返回按钮 -->
+      <div class="bottom-bar">
+        <div id="onboarding-hint" class="hint-chip">
+          <span>挑一张桌上的软盘，插进电脑查看项目</span>
+          <button type="button" id="dismiss-hint" class="hint-close" aria-label="关闭提示">×</button>
+        </div>
+
+        <button type="button" id="return-desk-btn" class="return-btn" hidden>
+          ← 返回桌面 <kbd>Esc</kbd>
+        </button>
+      </div>
+
+      <!-- 档案袋特写提示 -->
+      <div id="resume-hint" class="window-hint" hidden>
+        点纸张翻到下一页 · Esc 返回桌面
+      </div>
+
+      <!-- 右下角：音乐开关（静音 / 开启） -->
+      <button type="button" id="sound-toggle" class="sound-btn" aria-pressed="false" aria-label="音乐开关">
+        <svg class="sound-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path class="spk" d="M4 9.5h3.2L12 5.6v12.8l-4.8-3.9H4z" />
+          <g class="spk-w">
+            <path d="M15 9.2a4 4 0 0 1 0 5.6" />
+            <path d="M17.4 6.8a7.4 7.4 0 0 1 0 10.4" />
+          </g>
+          <g class="spk-x">
+            <path d="M15.2 9.6l4.8 4.8" />
+            <path d="M20 9.6l-4.8 4.8" />
+          </g>
+        </svg>
+        <span id="sound-toggle-label">音乐 关</span>
+      </button>
+
+      <!-- 磁带机特写时的状态条 -->
+      <div id="deck-hud" class="deck-hud" hidden>
+        <span id="deck-hud-state" class="deck-hud-state">■ 已停止</span>
+        <span id="deck-hud-tape" class="deck-hud-tape">没装磁带</span>
+        <span id="deck-hud-vol" class="deck-hud-vol">音量 60%</span>
+        <span class="deck-hud-keys">空格 播放/停止 · ← 倒带 · → 快进 · ↑↓ 音量</span>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+    <noscript>
+      <div style="padding:24px;font-family:system-ui;text-align:center">
+        这个页面是一个 3D 场景，需要开启 JavaScript。
+        <a href="/lite.html">点这里看纯文字版本</a>
+      </div>
+    </noscript>
+  </body>
+</html>
